@@ -1,0 +1,1 @@
+{"indexes":[{"collectionGroup":"reminders","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"nextAtMs","order":"ASCENDING"}]}],"fieldOverrides":[]}

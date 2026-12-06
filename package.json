@@ -1,0 +1,21 @@
+{
+  "name": "amma-ai-workspace",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/engine",
+    "functions",
+    "apps/extension"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/web",
+    "android:prepare": "npm run build -w apps/web && node apps/android/copy-web.mjs",
+    "build": "npm run build -w packages/engine && npm run build -w apps/web && npm run build -w functions && npm run build -w apps/extension",
+    "test": "npm run test -w packages/engine && npm run test -w apps/web",
+    "lint": "npm run lint -w apps/web && npm run lint -w functions"
+  },
+  "devDependencies": {
+    "@rollup/wasm-node": "^4.69.3",
+    "rollup": "npm:@rollup/wasm-node@^4.69.3"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "GodsI AI Focus Companion",
+  "version": "0.1.0",
+  "description": "A gentle, optional focus reminder on sites you choose.",
+  "permissions": ["storage", "alarms", "tabs"],
+  "host_permissions": ["https://www.instagram.com/*", "https://instagram.com/*", "https://www.youtube.com/*", "https://youtube.com/*", "https://www.reddit.com/*", "https://reddit.com/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [{ "matches": ["https://www.instagram.com/*", "https://instagram.com/*", "https://www.youtube.com/*", "https://youtube.com/*", "https://www.reddit.com/*", "https://reddit.com/*"], "js": ["content.js"], "run_at": "document_idle" }],
+  "options_page": "options.html",
+  "action": { "default_title": "GodsI AI Focus Companion", "default_popup": "options.html" },
+  "web_accessible_resources": [{ "resources": ["focus.html", "focus.css"], "matches": ["https://www.instagram.com/*", "https://instagram.com/*", "https://www.youtube.com/*", "https://youtube.com/*", "https://www.reddit.com/*", "https://reddit.com/*"] }]
+}

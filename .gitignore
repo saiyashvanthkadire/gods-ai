@@ -1,0 +1,9 @@
+﻿node_modules/
+**/node_modules/
+.env
+/.env.local
+!.env.example
+apps/web/dist/
+functions/lib/
+android/.gradle/
+android/app/build/
