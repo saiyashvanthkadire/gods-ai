@@ -21,7 +21,7 @@ export async function askAmmaConversation(input: {
     return {
       reply: buildLocalReply(input),
       mode: 'local',
-      notice: 'Sign in from Settings for live Claude AI replies. Amma is replying in local companion mode right now.',
+      notice: 'Sign in from Settings for live Gemini AI replies. Amma is replying in local companion mode right now.',
     };
   }
 
@@ -50,7 +50,7 @@ export async function askAmmaConversation(input: {
     const notice = code.endsWith('/permission-denied')
       ? 'Firebase App Check blocked the cloud chat call (add VITE_FIREBASE_APP_CHECK_SITE_KEY). Replying in local companion mode.'
       : code.endsWith('/unavailable') || code.endsWith('/deadline-exceeded')
-        ? 'Cloud AI service is unavailable (check ANTHROPIC_API_KEY secret in Firebase Functions). Replying in local companion mode.'
+        ? 'Cloud AI service is unavailable (check GEMINI_API_KEY secret in Firebase Functions). Replying in local companion mode.'
         : 'Cloud chat function (chatWithAmma) is not deployed or reachable on this Firebase project yet. Replying in local companion mode.';
 
     return {

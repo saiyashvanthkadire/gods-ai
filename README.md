@@ -28,13 +28,13 @@ Usage Access is an Android special permission and the student must grant it in s
 
 ## Firebase setup
 
-Create a Firebase project, enable Email/Google authentication, Firestore, Cloud Messaging, and Cloud Functions in `asia-south1`. Copy web app settings into `.env.local` using `.env.example`. Configure App Check and set `VITE_FIREBASE_APP_CHECK_SITE_KEY` for callable functions, then deploy `firestore.rules`, indexes, and functions. Set the server secret with `firebase functions:secrets:set ANTHROPIC_API_KEY`. Google OAuth requires a configured OAuth consent screen and authorized origins; enable Gmail API, Classroom API, and Calendar API only if the corresponding opt-in integrations are used.
+Create a Firebase project, enable Email/Google authentication, Firestore, Cloud Messaging, and Cloud Functions in `asia-south1`. Copy web app settings into `.env.local` using `.env.example`. Configure App Check and set `VITE_FIREBASE_APP_CHECK_SITE_KEY` for callable functions, then deploy `firestore.rules`, indexes, and functions. Set the server secret with `firebase functions:secrets:set GEMINI_API_KEY`. Google OAuth requires a configured OAuth consent screen and authorized origins; enable Gmail API, Classroom API, and Calendar API only if the corresponding opt-in integrations are used.
 
 The one-minute push scheduler requires a Firebase billing plan that supports scheduled functions. Browser background push also requires HTTPS, notification permission, a supported browser, and Firebase web push configuration. In this demo/offline mode, foreground reminders use browser notifications where available. Browser scheduling cannot guarantee alarms when the browser or device is stopped.
 
 ## Talk with Amma
 
-The chat calls the authenticated `chatWithAmma` Firebase callable. It sends the current turn plus at most 11 recent turns to Claude using the server-side `ANTHROPIC_API_KEY`; conversation text is not written to Firestore. Configure Firebase Auth and App Check, set the Functions secret, and deploy Functions. Voice input uses the browser or Android speech-recognition service after the student taps **Speak**. Only the transcript text is sent to the chat function. Amma reads replies with browser speech synthesis or Android text-to-speech; the student can mute voice replies. Speech recognition providers may process audio under their own terms.
+The chat calls the authenticated `chatWithAmma` Firebase callable. It sends the current turn plus at most 11 recent turns to Gemini using the server-side `GEMINI_API_KEY`; conversation text is not written to Firestore. Configure Firebase Auth and App Check, set the Functions secret, and deploy Functions. Voice input uses the browser or Android speech-recognition service after the student taps **Speak**. Only the transcript text is sent to the chat function. Amma reads replies with browser speech synthesis or Android text-to-speech; the student can mute voice replies. Speech recognition providers may process audio under their own terms.
 
 ## Chrome focus extension
 
