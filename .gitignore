@@ -9,3 +9,11 @@ apps/web/dist/
 functions/lib/
 android/.gradle/
 android/app/build/
+
+# Firebase private credentials
+/firebase-service-account.json
+
+# Private Firebase credentials
+/firebase-service-account.json
+/firebase-service-account.json.json
+/.env.local

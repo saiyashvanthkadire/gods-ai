@@ -5,7 +5,8 @@
     "apps/web",
     "packages/engine",
     "functions",
-    "apps/extension"
+    "apps/extension",
+    "apps/api"
   ],
   "scripts": {
     "dev": "npm run dev -w apps/web",

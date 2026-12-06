@@ -1,4 +1,4 @@
-import { httpsCallable } from 'firebase/functions';
+﻿import { apiPost } from './api';
 import { useAmmaStore } from '../state/store';
 import { auth, firebaseConfigured, functions } from './firebase';
 
@@ -26,17 +26,19 @@ export async function askAmmaConversation(input: {
   }
 
   try {
-    const callable = httpsCallable<typeof input, { reply: string }>(functions, 'chatWithAmma', { timeout: 45_000 });
-    const result = await callable(input);
-    const reply = result.data?.reply?.trim();
-    if (reply) return { reply, mode: 'cloud' };
+    const result = await apiPost<{ reply: string }>("chat", input);
+    const reply = result.reply?.trim();
+
+    if (reply) return { reply, mode: "cloud" };
+
     return {
       reply: buildLocalReply(input),
-      mode: 'local',
-      notice: 'Cloud chat returned an empty response. Amma replied in local companion mode.',
+      mode: "local",
+      notice: "Cloud chat returned an empty response. Amma replied in local companion mode.",
     };
   } catch (error) {
-    const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
+    const status = typeof error === 'object' && error && 'status' in error ? Number(error.status) : 0;
+    const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : status === 401 ? 'functions/unauthenticated' : status === 429 ? 'functions/resource-exhausted' : status === 400 ? 'functions/invalid-argument' : status === 503 ? 'functions/unavailable' : '';
     if (code.endsWith('/unauthenticated')) {
       throw new Error('Your sign-in expired. Reconnect your account in Settings.');
     }
@@ -78,15 +80,15 @@ function buildLocalReply({
 
   if (/(suicid|self[- ]?harm|kill myself|end my life|hurt myself)/i.test(lower)) {
     if (lang === 'te') {
-      return `${name}, నువ్వు చాలా బాధలో ఉన్నావని నాకు అర్థమవుతోంది. దయచేసి ఇప్పుడు ఒంటరిగా ఉండకు—నమ్మకమైన వ్యక్తిని లేదా దగ్గరలోని అత్యవసర సహాయాన్ని వెంటనే సంప్రదించు.`;
+      return `${name}, à°¨à±à°µà±à°µà± à°šà°¾à°²à°¾ à°¬à°¾à°§à°²à±‹ à°‰à°¨à±à°¨à°¾à°µà°¨à°¿ à°¨à°¾à°•à± à°…à°°à±à°¥à°®à°µà±à°¤à±‹à°‚à°¦à°¿. à°¦à°¯à°šà±‡à°¸à°¿ à°‡à°ªà±à°ªà±à°¡à± à°’à°‚à°Ÿà°°à°¿à°—à°¾ à°‰à°‚à°¡à°•à±â€”à°¨à°®à±à°®à°•à°®à±ˆà°¨ à°µà±à°¯à°•à±à°¤à°¿à°¨à°¿ à°²à±‡à°¦à°¾ à°¦à°—à±à°—à°°à°²à±‹à°¨à°¿ à°…à°¤à±à°¯à°µà°¸à°° à°¸à°¹à°¾à°¯à°¾à°¨à±à°¨à°¿ à°µà±†à°‚à°Ÿà°¨à±‡ à°¸à°‚à°ªà±à°°à°¦à°¿à°‚à°šà±.`;
     }
     if (lang === 'hi') {
-      return `${name}, मैं समझ सकती हूँ कि तुम अभी बहुत कठिन समय से गुज़र रहे हो। कृपया अकेले मत रहो—अभी किसी भरोसेमंद व्यक्ति या स्थानीय इमरजेंसी हेल्पलाइन से बात करो।`;
+      return `${name}, à¤®à¥ˆà¤‚ à¤¸à¤®à¤ à¤¸à¤•à¤¤à¥€ à¤¹à¥‚à¤ à¤•à¤¿ à¤¤à¥à¤® à¤…à¤­à¥€ à¤¬à¤¹à¥à¤¤ à¤•à¤ à¤¿à¤¨ à¤¸à¤®à¤¯ à¤¸à¥‡ à¤—à¥à¤œà¤¼à¤° à¤°à¤¹à¥‡ à¤¹à¥‹à¥¤ à¤•à¥ƒà¤ªà¤¯à¤¾ à¤…à¤•à¥‡à¤²à¥‡ à¤®à¤¤ à¤°à¤¹à¥‹â€”à¤…à¤­à¥€ à¤•à¤¿à¤¸à¥€ à¤­à¤°à¥‹à¤¸à¥‡à¤®à¤‚à¤¦ à¤µà¥à¤¯à¤•à¥à¤¤à¤¿ à¤¯à¤¾ à¤¸à¥à¤¥à¤¾à¤¨à¥€à¤¯ à¤‡à¤®à¤°à¤œà¥‡à¤‚à¤¸à¥€ à¤¹à¥‡à¤²à¥à¤ªà¤²à¤¾à¤‡à¤¨ à¤¸à¥‡ à¤¬à¤¾à¤¤ à¤•à¤°à¥‹à¥¤`;
     }
     if (lang === 'tenglish') {
-      return `${name}, nuvvu chala badhalo unnavani artham avtondi. Please okkadive undaku—ippude trusted person ni leda local emergency help ni contact cheyyi.`;
+      return `${name}, nuvvu chala badhalo unnavani artham avtondi. Please okkadive undakuâ€”ippude trusted person ni leda local emergency help ni contact cheyyi.`;
     }
-    return `${name}, I am really sorry you are feeling this much pain. Please do not go through this alone—reach out right now to someone you trust or local emergency support.`;
+    return `${name}, I am really sorry you are feeling this much pain. Please do not go through this aloneâ€”reach out right now to someone you trust or local emergency support.`;
   }
 
   const weekday = (new Date().getDay() + 6) % 7;
@@ -107,17 +109,17 @@ function buildLocalReply({
   if (isGreeting) {
     if (lang === 'te') {
       return funny
-        ? `హలో ${name}! అమ్మా ఇక్కడే ఉంది. ఇవాళ ఏం విశేషాలు—క్లాసులా లేక ఫోన్ స్క్రోలింగా?`
+        ? `à°¹à°²à±‹ ${name}! à°…à°®à±à°®à°¾ à°‡à°•à±à°•à°¡à±‡ à°‰à°‚à°¦à°¿. à°‡à°µà°¾à°³ à°à°‚ à°µà°¿à°¶à±‡à°·à°¾à°²à±â€”à°•à±à°²à°¾à°¸à±à°²à°¾ à°²à±‡à°• à°«à±‹à°¨à± à°¸à±à°•à±à°°à±‹à°²à°¿à°‚à°—à°¾?`
         : firm
-          ? `హలో ${name}. అమ్మా ఇక్కడే ఉంది. నీ రోజు ఎలా సాగుతోంది, తర్వాత ఏం చేయాలో చెప్పు?`
-          : `హలో ${name}, అమ్మా ఇక్కడే ఉంది. ఎలా ఉన్నావు? ఏదైనా మాట్లాడాలంటే చెప్పు.`;
+          ? `à°¹à°²à±‹ ${name}. à°…à°®à±à°®à°¾ à°‡à°•à±à°•à°¡à±‡ à°‰à°‚à°¦à°¿. à°¨à±€ à°°à±‹à°œà± à°Žà°²à°¾ à°¸à°¾à°—à±à°¤à±‹à°‚à°¦à°¿, à°¤à°°à±à°µà°¾à°¤ à°à°‚ à°šà±‡à°¯à°¾à°²à±‹ à°šà±†à°ªà±à°ªà±?`
+          : `à°¹à°²à±‹ ${name}, à°…à°®à±à°®à°¾ à°‡à°•à±à°•à°¡à±‡ à°‰à°‚à°¦à°¿. à°Žà°²à°¾ à°‰à°¨à±à°¨à°¾à°µà±? à°à°¦à±ˆà°¨à°¾ à°®à°¾à°Ÿà±à°²à°¾à°¡à°¾à°²à°‚à°Ÿà±‡ à°šà±†à°ªà±à°ªà±.`;
     }
     if (lang === 'hi') {
       return funny
-        ? `नमस्ते ${name}! अम्मा यहीं है। बताओ आज पढ़ाई जीत रही है या फ़ोन?`
+        ? `à¤¨à¤®à¤¸à¥à¤¤à¥‡ ${name}! à¤…à¤®à¥à¤®à¤¾ à¤¯à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤ à¤¬à¤¤à¤¾à¤“ à¤†à¤œ à¤ªà¤¢à¤¼à¤¾à¤ˆ à¤œà¥€à¤¤ à¤°à¤¹à¥€ à¤¹à¥ˆ à¤¯à¤¾ à¤«à¤¼à¥‹à¤¨?`
         : firm
-          ? `नमस्ते ${name}। अम्मा यहीं है। आज की क्लासेस और काम कैसे चल रहे हैं?`
-          : `नमस्ते ${name}, अम्मा यहीं है। आज मन कैसा है? कुछ भी शेयर कर सकते हो।`;
+          ? `à¤¨à¤®à¤¸à¥à¤¤à¥‡ ${name}à¥¤ à¤…à¤®à¥à¤®à¤¾ à¤¯à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤ à¤†à¤œ à¤•à¥€ à¤•à¥à¤²à¤¾à¤¸à¥‡à¤¸ à¤”à¤° à¤•à¤¾à¤® à¤•à¥ˆà¤¸à¥‡ à¤šà¤² à¤°à¤¹à¥‡ à¤¹à¥ˆà¤‚?`
+          : `à¤¨à¤®à¤¸à¥à¤¤à¥‡ ${name}, à¤…à¤®à¥à¤®à¤¾ à¤¯à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤ à¤†à¤œ à¤®à¤¨ à¤•à¥ˆà¤¸à¤¾ à¤¹à¥ˆ? à¤•à¥à¤› à¤­à¥€ à¤¶à¥‡à¤¯à¤° à¤•à¤° à¤¸à¤•à¤¤à¥‡ à¤¹à¥‹à¥¤`;
     }
     if (lang === 'tenglish') {
       return funny
@@ -127,7 +129,7 @@ function buildLocalReply({
           : `Hi ${name}, Amma ikkade undi. Ela unnavu? Em cheppalanukunna cheppu.`;
     }
     return funny
-      ? `Hi ${name}! Amma is right here. Tell me honestly—is study winning today, or is your phone putting up a fight?`
+      ? `Hi ${name}! Amma is right here. Tell me honestlyâ€”is study winning today, or is your phone putting up a fight?`
       : firm
         ? `Hi ${name}. Amma is here. How is your day going, and what is your next priority right now?`
         : `Hi ${name}, Amma is right here with you. How are you feeling today?`;
@@ -137,10 +139,10 @@ function buildLocalReply({
     const classSnippet = nextClass ? `${nextClass.subject} at ${nextClass.start}` : 'no remaining classes listed today';
     const taskSnippet = nextTask ? `${nextTask.title} (due ${nextTask.due})` : 'no pending tasks saved';
     if (lang === 'te') {
-      return `${name}, ఒక్కో అడుగు వేద్దాం: ఈరోజు ${classSnippet}, మరియు గుర్తుంచుకోవాల్సిన పని: ${taskSnippet}. ముందు ఏ పని పూర్తి చేయాలనుకుంటున్నావు?`;
+      return `${name}, à°’à°•à±à°•à±‹ à°…à°¡à±à°—à± à°µà±‡à°¦à±à°¦à°¾à°‚: à°ˆà°°à±‹à°œà± ${classSnippet}, à°®à°°à°¿à°¯à± à°—à±à°°à±à°¤à±à°‚à°šà±à°•à±‹à°µà°¾à°²à±à°¸à°¿à°¨ à°ªà°¨à°¿: ${taskSnippet}. à°®à±à°‚à°¦à± à° à°ªà°¨à°¿ à°ªà±‚à°°à±à°¤à°¿ à°šà±‡à°¯à°¾à°²à°¨à±à°•à±à°‚à°Ÿà±à°¨à±à°¨à°¾à°µà±?`;
     }
     if (lang === 'hi') {
-      return `${name}, एक-एक कदम चलते हैं: आज ${classSnippet}, और काम में ${taskSnippet} है। पहले किस छोटे काम से शुरू करोगे?`;
+      return `${name}, à¤à¤•-à¤à¤• à¤•à¤¦à¤® à¤šà¤²à¤¤à¥‡ à¤¹à¥ˆà¤‚: à¤†à¤œ ${classSnippet}, à¤”à¤° à¤•à¤¾à¤® à¤®à¥‡à¤‚ ${taskSnippet} à¤¹à¥ˆà¥¤ à¤ªà¤¹à¤²à¥‡ à¤•à¤¿à¤¸ à¤›à¥‹à¤Ÿà¥‡ à¤•à¤¾à¤® à¤¸à¥‡ à¤¶à¥à¤°à¥‚ à¤•à¤°à¥‹à¤—à¥‡?`;
     }
     if (lang === 'tenglish') {
       return `${name}, one step at a time: today ${classSnippet}, and tasks lo ${taskSnippet} undi. Mundu edi finish cheddam?`;
@@ -152,32 +154,32 @@ function buildLocalReply({
 
   if (feelsDistracted) {
     if (lang === 'te') {
-      return `${name}, ఫోన్ పక్కన పెట్టి కేవలం 15 నిమిషాలు ఒకే పనిపై దృష్టి పెట్టు. ఫోకస్ గార్డ్ ఓపెన్ చేసి స్టార్ట్ చేస్తావా?`;
+      return `${name}, à°«à±‹à°¨à± à°ªà°•à±à°•à°¨ à°ªà±†à°Ÿà±à°Ÿà°¿ à°•à±‡à°µà°²à°‚ 15 à°¨à°¿à°®à°¿à°·à°¾à°²à± à°’à°•à±‡ à°ªà°¨à°¿à°ªà±ˆ à°¦à±ƒà°·à±à°Ÿà°¿ à°ªà±†à°Ÿà±à°Ÿà±. à°«à±‹à°•à°¸à± à°—à°¾à°°à±à°¡à± à°“à°ªà±†à°¨à± à°šà±‡à°¸à°¿ à°¸à±à°Ÿà°¾à°°à±à°Ÿà± à°šà±‡à°¸à±à°¤à°¾à°µà°¾?`;
     }
     if (lang === 'hi') {
-      return `${name}, बस 15 मिनट के लिए फ़ोन दूर रखकर एक छोटा काम शुरू करो। क्या तुम अभी Focus Guard टाइमर चालू करोगे?`;
+      return `${name}, à¤¬à¤¸ 15 à¤®à¤¿à¤¨à¤Ÿ à¤•à¥‡ à¤²à¤¿à¤ à¤«à¤¼à¥‹à¤¨ à¤¦à¥‚à¤° à¤°à¤–à¤•à¤° à¤à¤• à¤›à¥‹à¤Ÿà¤¾ à¤•à¤¾à¤® à¤¶à¥à¤°à¥‚ à¤•à¤°à¥‹à¥¤ à¤•à¥à¤¯à¤¾ à¤¤à¥à¤® à¤…à¤­à¥€ Focus Guard à¤Ÿà¤¾à¤‡à¤®à¤° à¤šà¤¾à¤²à¥‚ à¤•à¤°à¥‹à¤—à¥‡?`;
     }
     if (lang === 'tenglish') {
       return `${name}, phone pakkana petti just 15 minutes oka chinna task start cheyyi. Focus Guard timer on cheddama?`;
     }
     return funny
-      ? `Hey ${name}, those apps will still be there after 20 minutes—your peace of mind matters more. Put the phone face-down and start one 20-minute focus block?`
+      ? `Hey ${name}, those apps will still be there after 20 minutesâ€”your peace of mind matters more. Put the phone face-down and start one 20-minute focus block?`
       : firm
         ? `${name}, put the phone aside for just 20 minutes and do one small thing first. Ready to start a quick Focus Guard session?`
-        : `It happens to everyone, ${name}. Let us not aim for hours—just put the phone aside for 15 minutes and do one tiny piece. Want to try a short focus block?`;
+        : `It happens to everyone, ${name}. Let us not aim for hoursâ€”just put the phone aside for 15 minutes and do one tiny piece. Want to try a short focus block?`;
   }
 
   if (feelsLow) {
     if (lang === 'te') {
-      return `${name}, ఈరోజు కష్టంగా ఉన్నా పర్లేదు. కొంచెం నీళ్లు తాగి, ఒక్క నిమిషం ఊపిరి పీల్చుకో. నేనిక్కడే వినడానికి ఉన్నాను—ఏమైంది?`;
+      return `${name}, à°ˆà°°à±‹à°œà± à°•à°·à±à°Ÿà°‚à°—à°¾ à°‰à°¨à±à°¨à°¾ à°ªà°°à±à°²à±‡à°¦à±. à°•à±Šà°‚à°šà±†à°‚ à°¨à±€à°³à±à°²à± à°¤à°¾à°—à°¿, à°’à°•à±à°• à°¨à°¿à°®à°¿à°·à°‚ à°Šà°ªà°¿à°°à°¿ à°ªà±€à°²à±à°šà±à°•à±‹. à°¨à±‡à°¨à°¿à°•à±à°•à°¡à±‡ à°µà°¿à°¨à°¡à°¾à°¨à°¿à°•à°¿ à°‰à°¨à±à°¨à°¾à°¨à±â€”à°à°®à±ˆà°‚à°¦à°¿?`;
     }
     if (lang === 'hi') {
-      return `${name}, कठिन दिन भी आते हैं। थोड़ा पानी पियो और एक गहरी साँस लो। मैं सुन रही हूँ—आज सबसे ज़्यादा क्या भारी लग रहा है?`;
+      return `${name}, à¤•à¤ à¤¿à¤¨ à¤¦à¤¿à¤¨ à¤­à¥€ à¤†à¤¤à¥‡ à¤¹à¥ˆà¤‚à¥¤ à¤¥à¥‹à¤¡à¤¼à¤¾ à¤ªà¤¾à¤¨à¥€ à¤ªà¤¿à¤¯à¥‹ à¤”à¤° à¤à¤• à¤—à¤¹à¤°à¥€ à¤¸à¤¾à¤à¤¸ à¤²à¥‹à¥¤ à¤®à¥ˆà¤‚ à¤¸à¥à¤¨ à¤°à¤¹à¥€ à¤¹à¥‚à¤â€”à¤†à¤œ à¤¸à¤¬à¤¸à¥‡ à¤œà¤¼à¥à¤¯à¤¾à¤¦à¤¾ à¤•à¥à¤¯à¤¾ à¤­à¤¾à¤°à¥€ à¤²à¤— à¤°à¤¹à¤¾ à¤¹à¥ˆ?`;
     }
     if (lang === 'tenglish') {
-      return `${name}, difficult days vasthuntayi, it is okay. Koncham water tagi breath teesuko. Nenu ikkade unnanu—em jarigindo cheppu?`;
+      return `${name}, difficult days vasthuntayi, it is okay. Koncham water tagi breath teesuko. Nenu ikkade unnanuâ€”em jarigindo cheppu?`;
     }
-    return `I hear you, ${name}. Hard days take a lot out of you—have a sip of water and do not be harsh on yourself tonight. What weighed on you most today?`;
+    return `I hear you, ${name}. Hard days take a lot out of youâ€”have a sip of water and do not be harsh on yourself tonight. What weighed on you most today?`;
   }
 
   if (asksAttendance) {
@@ -193,15 +195,16 @@ function buildLocalReply({
   }
 
   if (lang === 'te') {
-    return `${name}, నువ్వు చెప్పింది విన్నాను. పెద్ద లక్ష్యాలన్నీ చిన్న అడుగులతోనే మొదలవుతాయి—ఇప్పుడు నువ్వు చేయగల ఒక చిన్న పని ఏమిటి?`;
+    return `${name}, à°¨à±à°µà±à°µà± à°šà±†à°ªà±à°ªà°¿à°‚à°¦à°¿ à°µà°¿à°¨à±à°¨à°¾à°¨à±. à°ªà±†à°¦à±à°¦ à°²à°•à±à°·à±à°¯à°¾à°²à°¨à±à°¨à±€ à°šà°¿à°¨à±à°¨ à°…à°¡à±à°—à±à°²à°¤à±‹à°¨à±‡ à°®à±Šà°¦à°²à°µà±à°¤à°¾à°¯à°¿â€”à°‡à°ªà±à°ªà±à°¡à± à°¨à±à°µà±à°µà± à°šà±‡à°¯à°—à°² à°’à°• à°šà°¿à°¨à±à°¨ à°ªà°¨à°¿ à°à°®à°¿à°Ÿà°¿?`;
   }
   if (lang === 'hi') {
-    return `${name}, मैंने तुम्हारी बात सुनी। सब कुछ एक साथ हल करने की ज़रूरत नहीं है—अभी तुम एक छोटा कदम क्या उठा सकते हो?`;
+    return `${name}, à¤®à¥ˆà¤‚à¤¨à¥‡ à¤¤à¥à¤®à¥à¤¹à¤¾à¤°à¥€ à¤¬à¤¾à¤¤ à¤¸à¥à¤¨à¥€à¥¤ à¤¸à¤¬ à¤•à¥à¤› à¤à¤• à¤¸à¤¾à¤¥ à¤¹à¤² à¤•à¤°à¤¨à¥‡ à¤•à¥€ à¤œà¤¼à¤°à¥‚à¤°à¤¤ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆâ€”à¤…à¤­à¥€ à¤¤à¥à¤® à¤à¤• à¤›à¥‹à¤Ÿà¤¾ à¤•à¤¦à¤® à¤•à¥à¤¯à¤¾ à¤‰à¤ à¤¾ à¤¸à¤•à¤¤à¥‡ à¤¹à¥‹?`;
   }
   if (lang === 'tenglish') {
-    return `${name}, nuvvu cheppindi vinnanu. Anni okesari solve cheyyalsina avasaram ledu—ippudu nuvvu cheyyagala one small step enti?`;
+    return `${name}, nuvvu cheppindi vinnanu. Anni okesari solve cheyyalsina avasaram leduâ€”ippudu nuvvu cheyyagala one small step enti?`;
   }
   return firm
-    ? `I hear you, ${name}. You do not have to fix everything at once—what is one concrete step you can take in the next 15 minutes?`
-    : `I am listening, ${name}. You do not have to solve everything at once—what is one small thing that would make the next hour feel lighter?`;
+    ? `I hear you, ${name}. You do not have to fix everything at onceâ€”what is one concrete step you can take in the next 15 minutes?`
+    : `I am listening, ${name}. You do not have to solve everything at onceâ€”what is one small thing that would make the next hour feel lighter?`;
 }
+
