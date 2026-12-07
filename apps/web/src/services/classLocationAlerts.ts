@@ -3,6 +3,7 @@ import { useAmmaStore } from '../state/store';
 import { localDb } from './offlineDb';
 import { playAmmaVoice } from './ammaVoice';
 import { checkClassPresence } from './geo';
+import { showAppNotification } from './notifications';
 import { recordClassAttendance } from './attendance';
 
 export type ClassOutsideAlertDetail = {
@@ -82,23 +83,11 @@ export async function alertClassWhileOutside(
     );
   }
 
-  if ('Notification' in window && Notification.permission === 'granted') {
-    try {
-      const registration = await navigator.serviceWorker?.getRegistration();
-      const notificationOptions = {
-        body,
-        icon: '/icon.svg',
-        badge: '/icon.svg',
-        tag: id,
-        requireInteraction: true,
-        data: { route: '/timetable', classId: item.id },
-      };
-      if (registration?.active) await registration.showNotification('Amma: attend your class', notificationOptions);
-      else new Notification('Amma: attend your class', { body, icon: '/icon.svg', tag: id, requireInteraction: true });
-    } catch {
-      /* Keep the on-device alert log if browser notifications are unavailable. */
-    }
-  }
+  await showAppNotification('Amma: attend your class', body, {
+    tag: id,
+    route: '/timetable',
+    classId: item.id,
+  });
 
   if ((state.profile.autoSpeakReminders || options?.force) && document.visibilityState === 'visible') {
     await playAmmaVoice(body, state.profile.language, 'other');

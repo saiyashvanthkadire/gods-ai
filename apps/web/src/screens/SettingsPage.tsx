@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { httpsCallable } from 'firebase/functions';
@@ -8,7 +8,8 @@ import { useAmmaStore } from '../state/store';
 import { auth, functions } from '../services/firebase';
 import { localDb } from '../services/offlineDb';
 import { scheduleRoutines } from '../services/reminders';
-import { requestWebPush } from '../services/notifications';
+import { canDeliverNotifications, getNotificationStatusSummary, requestWebPush } from '../services/notifications';
+import { locate } from '../services/geo';
 import { playAmmaVoice } from '../services/ammaVoice';
 import { AccountPanel } from '../components/AccountPanel';
 import { Badge, Button, Card, PageHeader } from '../components/ui';
@@ -22,28 +23,40 @@ export function SettingsPage() {
   const [locationStatus, setLocationStatus] = useState(locationEnabled ? 'Checks enabled while Amma is open' : 'Not enabled');
   const [installOpen, setInstallOpen] = useState(false);
   const [scheduleStatus, setScheduleStatus] = useState('');
-  const [notificationStatus, setNotificationStatus] = useState(typeof Notification === 'undefined' ? 'Notifications are not supported in this browser' : Notification.permission === 'granted' ? 'Notifications are enabled on this browser' : Notification.permission === 'denied' ? 'Notifications are blocked in browser settings' : 'Notifications are not enabled');
+  const [notificationStatus, setNotificationStatus] = useState(() => getNotificationStatusSummary().label);
   const [holidayDraft, setHolidayDraft] = useState('');
   const [deleteStatus, setDeleteStatus] = useState('');
   const [voiceConsent, setVoiceConsent] = useState(false);
   const [voiceStatus,setVoiceStatus]=useState('');
   const mode = sickModeUntil > Date.now();
+  useEffect(() => {
+    const refresh = () => setNotificationStatus(getNotificationStatusSummary().label);
+    window.addEventListener('amma-notification-permission', refresh);
+    window.addEventListener('amma-native-resume', refresh);
+    return () => {
+      window.removeEventListener('amma-notification-permission', refresh);
+      window.removeEventListener('amma-native-resume', refresh);
+    };
+  }, []);
   const enableNotifications = async () => {
     const result = await requestWebPush();
     setNotificationStatus(result.message);
-    if (result.ok) {
+    if (result.ok || canDeliverNotifications()) {
       const scheduled = await scheduleRoutines();
       setScheduleStatus(`${scheduled.message} ${scheduled.scheduled} reminder events are scheduled.`);
     }
   };
 
-  const askLocation = () => {
-    if (!navigator.geolocation) { setLocationStatus('Location is not available in this browser'); return; }
-    navigator.geolocation.getCurrentPosition(
-      () => { setLocationEnabled(true); setLocationStatus('Permission granted; checks run only while Amma is open'); },
-      () => { setLocationEnabled(false); setLocationStatus('Permission denied; manual confirmation remains available'); },
-      { enableHighAccuracy: true, timeout: 8000 },
-    );
+  const askLocation = async () => {
+    setLocationStatus('Checking device location…');
+    try {
+      await locate();
+      setLocationEnabled(true);
+      setLocationStatus('Permission granted; checks run while Amma is open');
+    } catch (error) {
+      setLocationEnabled(false);
+      setLocationStatus(error instanceof Error ? error.message : 'Permission denied; manual confirmation remains available');
+    }
   };
 
   const exportData = async () => {

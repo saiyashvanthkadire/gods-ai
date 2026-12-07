@@ -5,7 +5,7 @@ import { evaluateGeofence, type Coordinates } from '@amma/engine';
 import { useAmmaStore } from '../state/store';
 import { getPlaces, locate, savePlaces } from '../services/geo';
 import { alertClassWhileOutside, checkActiveClassLocationNow } from '../services/classLocationAlerts';
-import { requestWebPush } from '../services/notifications';
+import { canDeliverNotifications, requestWebPush } from '../services/notifications';
 import { Badge, Button, Card, PageHeader } from '../components/ui';
 
 type PlaceKey = 'home' | 'college';
@@ -24,9 +24,13 @@ export function GeofencePage() {
   const selectedRef = useRef<PlaceKey>(selected);
   selectedRef.current = selected;
 
-  const [radius, setRadius] = useState(places.college?.radius || 300);
-  const radiusRef = useRef(radius);
-  radiusRef.current = radius;
+  const [radii, setRadii] = useState<Record<PlaceKey, number>>(() => ({
+    home: places.home?.radius || 300,
+    college: places.college?.radius || 300,
+  }));
+  const radiiRef = useRef(radii);
+  radiiRef.current = radii;
+  const activeRadius = radii[selected];
 
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
@@ -39,9 +43,7 @@ export function GeofencePage() {
   const setRoutine = useAmmaStore((s) => s.setRoutine);
   const setLocationEnabled = useAmmaStore((s) => s.setLocationEnabled);
   const [reachDraft, setReachDraft] = useState(reachTime);
-  const [notificationsOn, setNotificationsOn] = useState(
-    typeof Notification !== 'undefined' && Notification.permission === 'granted',
-  );
+  const [notificationsOn, setNotificationsOn] = useState(() => canDeliverNotifications());
 
   const setPlace = useCallback((key: PlaceKey, latitude: number, longitude: number) => {
     setPlaces((prev) => {
@@ -51,7 +53,7 @@ export function GeofencePage() {
           latitude,
           longitude,
           label: key === 'home' ? 'Home' : 'College',
-          radius: key === 'college' ? radiusRef.current : prev.home?.radius || 300,
+          radius: radiiRef.current[key],
         },
       };
       savePlaces(next);
@@ -91,8 +93,9 @@ export function GeofencePage() {
       const value = places[key];
       if (!value) continue;
       const color = key === 'college' ? '#b8452e' : '#39785f';
+      const placeRadius = radii[key];
       const circle = L.circle([value.latitude, value.longitude], {
-        radius: key === 'college' ? radius : value.radius,
+        radius: placeRadius,
         color,
         weight: 2,
         fillColor: color,
@@ -105,11 +108,15 @@ export function GeofencePage() {
         fillColor: color,
         fillOpacity: 1,
       })
-        .bindTooltip(`${key === 'home' ? 'Home' : 'College'} · ${key === 'college' ? radius : value.radius} m`)
+        .bindTooltip(`${key === 'home' ? 'Home' : 'College'} · ${placeRadius} m`)
+        .on('click', (event) => {
+          L.DomEvent.stopPropagation(event);
+          setSelected(key);
+        })
         .addTo(current);
       layers.current[key] = { circle, marker };
     }
-  }, [places, radius]);
+  }, [places, radii]);
 
   useEffect(() => {
     const current = map.current;
@@ -140,6 +147,16 @@ export function GeofencePage() {
   }, [livePoint]);
 
   useEffect(() => {
+    const refresh = () => setNotificationsOn(canDeliverNotifications());
+    window.addEventListener('amma-notification-permission', refresh);
+    window.addEventListener('amma-native-resume', refresh);
+    return () => {
+      window.removeEventListener('amma-notification-permission', refresh);
+      window.removeEventListener('amma-native-resume', refresh);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!locationEnabled || !navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
@@ -151,7 +168,7 @@ export function GeofencePage() {
         });
       },
       () => undefined,
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
+      { enableHighAccuracy: false, timeout: 20000, maximumAge: 15000 },
     );
     return () => navigator.geolocation.clearWatch(watchId);
   }, [locationEnabled]);
@@ -206,7 +223,7 @@ export function GeofencePage() {
 
   const enableAlerts = async () => {
     const res = await requestWebPush();
-    setNotificationsOn(typeof Notification !== 'undefined' && Notification.permission === 'granted');
+    setNotificationsOn(canDeliverNotifications());
     setStatus(res.message);
   };
 
@@ -263,7 +280,7 @@ export function GeofencePage() {
 
   const collegeCheck =
     livePoint && places.college
-      ? evaluateGeofence(livePoint, places.college, radius)
+      ? evaluateGeofence(livePoint, places.college, radii.college)
       : null;
 
   return (
@@ -387,21 +404,24 @@ export function GeofencePage() {
 
           <div className="radius-setting">
             <div>
-              <b>College radius</b>
-              <strong>{radius} m</strong>
+              <b>{selected === 'home' ? 'Home radius' : 'College radius'}</b>
+              <strong>{activeRadius} m</strong>
             </div>
             <input
               type="range"
               min="100"
               max="1000"
               step="50"
-              value={radius}
-              aria-label="College geofence radius"
+              value={activeRadius}
+              aria-label={selected === 'home' ? 'Home geofence radius' : 'College geofence radius'}
               onChange={(e) => {
                 const next = +e.target.value;
-                setRadius(next);
-                if (places.college) {
-                  const updated = { ...places, college: { ...places.college, radius: next } };
+                setRadii((prev) => ({ ...prev, [selected]: next }));
+                if (places[selected]) {
+                  const updated = {
+                    ...places,
+                    [selected]: { ...places[selected]!, radius: next },
+                  };
                   setPlaces(updated);
                   savePlaces(updated);
                 }
@@ -411,7 +431,9 @@ export function GeofencePage() {
               <span>100 m</span>
               <span>1 km</span>
             </div>
-            <small>Default radius is 300 m. GPS accuracy may vary indoors.</small>
+            <small>
+              Editing {selected === 'home' ? 'Home' : 'College'} boundary (default 300 m). GPS accuracy may vary indoors.
+            </small>
           </div>
 
           <label className="map-label">
@@ -434,7 +456,7 @@ export function GeofencePage() {
             {!notificationsOn && (
               <Button type="button" variant="secondary" onClick={() => void enableAlerts()}>
                 <Bell size={16} />
-                Allow browser notifications
+                Allow notifications &amp; alerts
               </Button>
             )}
             <Button type="button" variant="secondary" disabled={checkingNow} onClick={() => void runLiveClassCheck()}>

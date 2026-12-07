@@ -4,6 +4,7 @@ import { auth } from './firebase';
 import { useAmmaStore } from '../state/store';
 import { playAmmaVoice } from './ammaVoice';
 import { checkClassPresence } from './geo';
+import { canDeliverNotifications, showAppNotification } from './notifications';
 import {
   alertClassWhileOutside,
   checkActiveClassLocationNow,
@@ -104,7 +105,7 @@ async function tick() {
 
 async function deliverDue() {
   const state = useAmmaStore.getState();
-  const notificationsAllowed = 'Notification' in window && Notification.permission === 'granted';
+  const notificationsAllowed = canDeliverNotifications();
   const remotePushActive = Boolean(
     auth?.currentUser &&
       navigator.onLine &&
@@ -165,35 +166,25 @@ async function deliverDue() {
     }
     if (!outsideAlertHandled && !remotePushActive) {
       if (notificationsAllowed) {
-        try {
-          const route =
-            record.type === 'wake'
-              ? '/alarm'
-              : record.type === 'class'
-                ? '/timetable'
-                : record.type === 'care'
-                  ? '/care'
-                  : record.type === 'daily'
-                    ? '/reminders'
-                    : '/calling';
-          const registration = await navigator.serviceWorker?.getRegistration();
-          const options = {
-            body,
-            icon: '/icon.svg',
-            badge: '/icon.svg',
-            tag: record.id,
-            requireInteraction: true,
-            data: { route, reminderId: record.id },
-            actions: [
-              { action: 'acknowledge', title: 'I am up' },
-              { action: 'snooze', title: 'Snooze' },
-            ],
-          } as NotificationOptions & { actions: { action: string; title: string }[] };
-          if (registration?.active) await registration.showNotification(title, options);
-          else new Notification(title, { body, icon: '/icon.svg', tag: record.id, requireInteraction: true });
-        } catch {
-          /* Notification permission can be revoked between checks. */
-        }
+        const route =
+          record.type === 'wake'
+            ? '/alarm'
+            : record.type === 'class'
+              ? '/timetable'
+              : record.type === 'care'
+                ? '/care'
+                : record.type === 'daily'
+                  ? '/reminders'
+                  : '/calling';
+        await showAppNotification(title, body, {
+          tag: record.id,
+          route,
+          reminderId: record.id,
+          actions: [
+            { action: 'acknowledge', title: 'I am up' },
+            { action: 'snooze', title: 'Snooze' },
+          ],
+        });
       }
       if (profile.autoSpeakReminders && document.visibilityState === 'visible') {
         const voiceEvent = record.type === 'wake' ? 'wake' : record.type === 'leave_college' ? 'leave' : 'other';

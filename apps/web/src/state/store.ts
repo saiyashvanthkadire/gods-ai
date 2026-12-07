@@ -8,6 +8,7 @@ export type CareItem = { id: string; label: string; time: string; done: boolean;
 export type DailyReminder = {id:string;title:string;time:string;details:string;enabled:boolean;weekdays:number[]};
 export type TaskEntry = { id: string; title: string; due: string; kind: string; approved: boolean };
 export type GmailCandidate = { id:string; sender:string; subject:string; type:string; dueDate:string|null; confidence:number; sourceUrl?:string; state:'pending'|'ignored'|'approved' };
+export type VoiceContact = { id: string; name: string; phone: string };
 
 type AmmaState = {
   profile: AmmaProfile;
@@ -18,6 +19,7 @@ type AmmaState = {
   moodLog: { day: string; mood: string }[];
   focusLog: { day: string; minutes: number }[];
   gmailItems: GmailCandidate[]; focusRules:string[]; focusActive:boolean;
+  voiceContacts: VoiceContact[]; defaultCountryCode: string;
   emergencyPasses: number; guardianEnabled: boolean; quietStart: string; quietEnd: string;
   locationEnabled:boolean; collegeHolidays:string[]; sickModeUntil:number;
   saveProfile: (profile: Partial<AmmaProfile>) => void;
@@ -47,6 +49,9 @@ type AmmaState = {
   setSickModeUntil:(until:number)=>void;
   addCollegeHoliday:(date:string)=>void;
   removeCollegeHoliday:(date:string)=>void;
+  addVoiceContact:(contact:Omit<VoiceContact,'id'>)=>void;
+  removeVoiceContact:(id:string)=>void;
+  setDefaultCountryCode:(code:string)=>void;
   resetAll: () => void;
 };
 
@@ -63,7 +68,7 @@ const initialCare: CareItem[] = [
   { id: 'home', label: 'Reached home safely', details:'Let someone know you are home', time: '18:00', done: false, enabled: false },
 ];
 const initialDailyReminders:DailyReminder[]=[];
-const base = { profile: { name: '', language: 'en', style: 'Soft Amma', onboarded: false, recordedVoiceEnabled:false,autoSpeakReminders:true }, wakeTime: '07:00', leaveTime: '08:20', reachTime: '09:00', classes: initialClasses, careItems: initialCare, dailyReminders:initialDailyReminders, tasks: [{ id: 't1', title: 'Physics assignment', due: '2026-12-05', kind: 'Assignment', approved: true }, { id: 't2', title: 'History reading', due: '2026-12-04', kind: 'Reading', approved: true }], attendance: { 'Mathematics II': { held: 20, attended: 18 }, 'Physics Lab': { held: 16, attended: 11 }, 'Computer Science': { held: 18, attended: 16 }, 'English Literature': { held: 14, attended: 12 } }, attendanceSources:{'Mathematics II':'manual','Physics Lab':'manual','Computer Science':'manual','English Literature':'manual'} as Record<string,'manual'|'location'|'mixed'>, moodLog: [{ day: 'Mon', mood: 'Good' }, { day: 'Tue', mood: 'Okay' }, { day: 'Wed', mood: 'Good' }, { day: 'Thu', mood: 'Great' }, { day: 'Fri', mood: 'Good' }], focusLog: [{ day: 'Mon', minutes: 42 }, { day: 'Tue', minutes: 56 }, { day: 'Wed', minutes: 28 }, { day: 'Thu', minutes: 65 }, { day: 'Fri', minutes: 51 }], gmailItems: [], focusRules:['instagram.com','youtube.com','reddit.com'], focusActive:false, emergencyPasses: 2, guardianEnabled: false, quietStart: '22:30', quietEnd: '07:00',locationEnabled:false,collegeHolidays:[],sickModeUntil:0 };
+const base = { profile: { name: '', language: 'en', style: 'Soft Amma', onboarded: false, recordedVoiceEnabled:false,autoSpeakReminders:true }, wakeTime: '07:00', leaveTime: '08:20', reachTime: '09:00', classes: initialClasses, careItems: initialCare, dailyReminders:initialDailyReminders, tasks: [{ id: 't1', title: 'Physics assignment', due: '2026-12-05', kind: 'Assignment', approved: true }, { id: 't2', title: 'History reading', due: '2026-12-04', kind: 'Reading', approved: true }], attendance: { 'Mathematics II': { held: 20, attended: 18 }, 'Physics Lab': { held: 16, attended: 11 }, 'Computer Science': { held: 18, attended: 16 }, 'English Literature': { held: 14, attended: 12 } }, attendanceSources:{'Mathematics II':'manual','Physics Lab':'manual','Computer Science':'manual','English Literature':'manual'} as Record<string,'manual'|'location'|'mixed'>, moodLog: [{ day: 'Mon', mood: 'Good' }, { day: 'Tue', mood: 'Okay' }, { day: 'Wed', mood: 'Good' }, { day: 'Thu', mood: 'Great' }, { day: 'Fri', mood: 'Good' }], focusLog: [{ day: 'Mon', minutes: 42 }, { day: 'Tue', minutes: 56 }, { day: 'Wed', minutes: 28 }, { day: 'Thu', minutes: 65 }, { day: 'Fri', minutes: 51 }], gmailItems: [], focusRules:['instagram.com','youtube.com','reddit.com'], focusActive:false, voiceContacts:[] as VoiceContact[], defaultCountryCode:'91', emergencyPasses: 2, guardianEnabled: false, quietStart: '22:30', quietEnd: '07:00',locationEnabled:false,collegeHolidays:[],sickModeUntil:0 };
 
 const subjectId = (subject: string) => subject.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
@@ -162,5 +167,8 @@ export const useAmmaStore = create<AmmaState>()(persist((set, get) => ({
   setSickModeUntil:(sickModeUntil)=>set({sickModeUntil}),
   addCollegeHoliday:(date)=>set((s)=>({collegeHolidays:[...new Set([...s.collegeHolidays,date])].sort()})),
   removeCollegeHoliday:(date)=>set((s)=>({collegeHolidays:s.collegeHolidays.filter(value=>value!==date)})),
+  addVoiceContact:(contact)=>set((s)=>{const name=contact.name.trim(),phone=contact.phone.trim();if(!name||!phone)return s;return{voiceContacts:[...s.voiceContacts,{id:crypto.randomUUID(),name,phone}]};}),
+  removeVoiceContact:(id)=>set((s)=>({voiceContacts:s.voiceContacts.filter(item=>item.id!==id)})),
+  setDefaultCountryCode:(code)=>{const clean=code.replace(/\D/g,'').slice(0,4)||'91';set({defaultCountryCode:clean});},
   resetAll: () => set(base),
 }), { name: 'amma-ai-v1', version: 1, merge:(persisted,current)=>{const stored=(persisted||{}) as Partial<AmmaState>;const mergedClasses=stored.classes??current.classes;const synced=syncAttendanceToClasses(mergedClasses,stored.attendance??current.attendance,stored.attendanceSources??current.attendanceSources);return {...current,...stored,classes:mergedClasses,...synced,profile:{...current.profile,...stored.profile,autoSpeakReminders:stored.profile?.autoSpeakReminders??true}}}, onRehydrateStorage:()=>state=>{if(state){void localDb.classes.bulkPut(state.classes);void localDb.tasks.bulkPut(state.tasks);void localDb.attendance.bulkPut(Object.entries(state.attendance).map(([subject,v])=>({id:subjectId(subject),subject,...v})));}} }));

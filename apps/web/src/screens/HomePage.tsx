@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { generateAmmaText } from '../services/messages';
 import { playAmmaVoice } from '../services/ammaVoice';
 import { getClassLocation } from '../services/classLocations';
+import { canDeliverNotifications } from '../services/notifications';
 
 export function HomePage() {
   const { t } = useTranslation();
@@ -16,7 +17,7 @@ export function HomePage() {
   const total = Object.values(attendance).reduce((sum, entry) => sum + entry.held, 0);
   const present = Object.values(attendance).reduce((sum, entry) => sum + entry.attended, 0);
   const rate = total ? Math.round(present / total * 100) : 0;
-  const notificationPermission=typeof Notification==='undefined'?'unsupported':Notification.permission;
+  const notificationsReady = canDeliverNotifications();
   const weekday=(new Date().getDay()+6)%7,jsWeekday=new Date().getDay(),now=new Date().toTimeString().slice(0,5);
   const todayClasses = classes.filter((item) => item.weekday === weekday).sort((a,b)=>a.start.localeCompare(b.start));
   const nextClass = todayClasses.find((c) => c.start >= now);
@@ -35,7 +36,7 @@ export function HomePage() {
     <div className="home-grid">
       <div className="home-main">
         <AmmaCard onPlay={()=>void playAmmaVoice(message,profile.language,'wake')}>{message}</AmmaCard>
-        {notificationPermission!=='granted'&&<Card className="notification-setup-card"><div><b>Turn on automatic reminders</b><p>Allow notifications so Amma can remind you about classes, daily plans, and meals.</p></div><Link className="button primary" to="/settings">Enable in settings</Link></Card>}
+        {!notificationsReady&&<Card className="notification-setup-card"><div><b>Turn on automatic reminders</b><p>Allow notifications so Amma can remind you about classes, daily plans, and meals.</p></div><Link className="button primary" to="/settings">Enable in settings</Link></Card>}
         <section className="today-timeline panel">
           <SectionTitle title={t('todayPlan')} action={<Link className="text-link" to="/timetable">Full timetable <ArrowRight size={14}/></Link>}/>
           <div className="timeline">

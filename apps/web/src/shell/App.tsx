@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { BellRing, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing, ChevronUp, CircleHelp, Clock3, Focus, HeartHandshake, History, Home, LogIn, LogOut, Mail, MapPin, Menu, MessageCircle, Settings, ShieldCheck, Smartphone, X } from 'lucide-react';
+import { BellRing, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing, ChevronUp, CircleHelp, Clock3, Focus, HeartHandshake, History, Home, LogIn, LogOut, Mail, MapPin, Menu, MessageCircle, Mic, Settings, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { i18n } from '../i18n';
 import { useAmmaStore } from '../state/store';
@@ -19,12 +19,13 @@ import { HistoryPage } from '../screens/HistoryPage';
 import { GmailPage } from '../screens/GmailPage';
 import { ClassroomPage } from '../screens/ClassroomPage';
 import { ChatPage } from '../screens/ChatPage';
+import { VoiceActionsPage } from '../screens/VoiceActionsPage';
 import { GuardianPage } from '../screens/GuardianPage';
 import { RemindersPage } from '../screens/RemindersPage';
 import { AuthPage } from '../screens/AuthPage';
 import { handleReminderAction } from '../services/reminders';
 import { scheduleRoutines } from '../services/reminders';
-import { listenForForegroundPush } from '../services/notifications';
+import { listenForForegroundPush, showAppNotification } from '../services/notifications';
 import { playAmmaVoice } from '../services/ammaVoice';
 import { alertClassWhileOutside, checkActiveClassLocationNow, findActiveClassNow, type ClassOutsideAlertDetail } from '../services/classLocationAlerts';
 import { getClassLocation } from '../services/classLocations';
@@ -97,7 +98,11 @@ export function App() {
       let body=incomingBody,locationAlertHandled=false;const current=useAmmaStore.getState();
       if(data.type==='class'&&current.locationEnabled){try{const item=current.classes.find(entry=>String(data.reminderId||'').startsWith(`class-${entry.id}-`)),place=await checkClassPresence({id:item?.id||''});if(place.inside===false&&place.confidence==='confirmed'){if(item)locationAlertHandled=await alertClassWhileOutside(item,'class_time',place.target);else body=`You are outside your saved college area. ${body} Please head to class now.`;}if(place.inside===true&&place.confidence==='confirmed'&&item)await recordClassAttendance(item,'location');}catch{/* Do not infer location when the check fails. */}}
       if(locationAlertHandled)return;
-      if('Notification'in window&&Notification.permission==='granted')void navigator.serviceWorker?.getRegistration().then(registration=>{if(registration?.active)return registration.showNotification(title,{body,icon:'/icon.svg',tag:data.reminderId||'amma-push',data});new Notification(title,{body,icon:'/icon.svg'})}).catch(()=>undefined);
+      await showAppNotification(title, body, {
+        tag: data.reminderId || 'amma-push',
+        route: data.route,
+        reminderId: data.reminderId,
+      });
       const voice=useAmmaStore.getState().profile;if(voice.autoSpeakReminders&&document.visibilityState==='visible')void playAmmaVoice(body,voice.language,'other');
     }).then(unsubscribe=>{if(active)stop=unsubscribe;else unsubscribe()}).catch(()=>undefined);
     return()=>{active=false;stop?.()};
@@ -119,10 +124,12 @@ export function App() {
   useEffect(()=>{
     const onClassAlert=(event:Event)=>{const detail=(event as CustomEvent<ClassOutsideAlertDetail>).detail;if(!detail?.body)return;setActionKind('class_outside');setActionMessage(detail.body);};
     const onClassStatus=(event:Event)=>{const detail=(event as CustomEvent<{message?:string}>).detail;if(detail?.message)setServiceMessage(detail.message);};
+    const onInAppNotif=(event:Event)=>{const detail=(event as CustomEvent<{title?:string;body?:string}>).detail;if(detail?.body)setServiceMessage(detail.title?`${detail.title}: ${detail.body}`:detail.body);};
     window.addEventListener('amma-class-alert',onClassAlert);
     window.addEventListener('amma-class-present',onClassStatus);
     window.addEventListener('amma-class-absent',onClassStatus);
-    return()=>{window.removeEventListener('amma-class-alert',onClassAlert);window.removeEventListener('amma-class-present',onClassStatus);window.removeEventListener('amma-class-absent',onClassStatus)};
+    window.addEventListener('amma-inapp-notification',onInAppNotif);
+    return()=>{window.removeEventListener('amma-class-alert',onClassAlert);window.removeEventListener('amma-class-present',onClassStatus);window.removeEventListener('amma-class-absent',onClassStatus);window.removeEventListener('amma-inapp-notification',onInAppNotif)};
   },[]);
   useEffect(() => { const query=new URLSearchParams(location.search),id=query.get('reminder'),action=query.get('action');if(!id)return;if(action==='acknowledge'||action==='snooze'){void handleReminderAction(id,action).then(()=>setServiceMessage(action==='snooze'?'Amma will check in again in five minutes.':'Reminder acknowledged. Have a good morning, kanna.')).catch(e=>setServiceMessage(e instanceof Error?e.message:'Could not update this reminder.'));navigate('/',{replace:true});return;}const requested=query.get('route'),inferred=id.startsWith('class-')?'/timetable':id.startsWith('care-')?'/care':id.startsWith('daily-')?'/reminders':'/alarm',route=['/alarm','/calling','/timetable','/care','/reminders'].includes(requested||'')?requested!:inferred;if(location.pathname!==route)navigate(`${route}?reminder=${encodeURIComponent(id)}`,{replace:true}); },[location.pathname,location.search,navigate]);
   useEffect(()=>{const listener=(event:MessageEvent)=>{const data=event.data as {type?:string;action?:string;reminderId?:string};if(data?.type==='AMMA_REMINDER_ACTION'&&data.reminderId&&(data.action==='acknowledge'||data.action==='snooze'))void handleReminderAction(data.reminderId,data.action).then(()=>setServiceMessage(data.action==='snooze'?'Snoozed for five minutes.':'Reminder acknowledged.')).catch(e=>setServiceMessage(e instanceof Error?e.message:'Could not update reminder.'))};navigator.serviceWorker?.addEventListener('message',listener);return()=>navigator.serviceWorker?.removeEventListener('message',listener)},[]);
@@ -188,6 +195,7 @@ export function App() {
       <span className="nav-section-label">More tools</span>
       {[
         { to: '/chat', label: 'Talk with Amma', icon: MessageCircle },
+        { to: '/voice', label: 'Voice commands', icon: Mic },
         { to: '/focus', label: 'Focus mode', icon: Focus },
         { to: '/reminders', label: 'Reminders', icon: BellRing },
         { to: '/map', label: 'Places', icon: MapPin },
@@ -277,7 +285,7 @@ export function App() {
       <div className="desktop-limit">
         <div className="phone-capability-banner"><Smartphone size={18}/><span>{t('desktopBanner')}</span></div>
         <Routes>
-          <Route path="/" element={<HomePage/>}/><Route path="/timetable" element={<TimetablePage/>}/><Route path="/attendance" element={<AttendancePage/>}/><Route path="/care" element={<CarePage/>}/><Route path="/reminders" element={<RemindersPage/>}/><Route path="/settings" element={<SettingsPage/>}/><Route path="/login" element={<AuthPage/>}/><Route path="/auth" element={<AuthPage/>}/><Route path="/alarm" element={<AlarmPage/>}/><Route path="/calling" element={<CallPage/>}/><Route path="/map" element={<GeofencePage/>}/><Route path="/focus" element={<FocusPage/>}/><Route path="/chat" element={<ChatPage/>}/><Route path="/history" element={<HistoryPage/>}/><Route path="/gmail" element={<GmailPage/>}/><Route path="/classroom" element={<ClassroomPage/>}/><Route path="/guardian" element={<GuardianPage/>}/><Route path="*" element={<Navigate to="/" replace/>}/>
+          <Route path="/" element={<HomePage/>}/><Route path="/timetable" element={<TimetablePage/>}/><Route path="/attendance" element={<AttendancePage/>}/><Route path="/care" element={<CarePage/>}/><Route path="/reminders" element={<RemindersPage/>}/><Route path="/settings" element={<SettingsPage/>}/><Route path="/login" element={<AuthPage/>}/><Route path="/auth" element={<AuthPage/>}/><Route path="/alarm" element={<AlarmPage/>}/><Route path="/calling" element={<CallPage/>}/><Route path="/map" element={<GeofencePage/>}/><Route path="/focus" element={<FocusPage/>}/><Route path="/chat" element={<ChatPage/>}/><Route path="/voice" element={<VoiceActionsPage/>}/><Route path="/history" element={<HistoryPage/>}/><Route path="/gmail" element={<GmailPage/>}/><Route path="/classroom" element={<ClassroomPage/>}/><Route path="/guardian" element={<GuardianPage/>}/><Route path="*" element={<Navigate to="/" replace/>}/>
         </Routes>
       </div>
     </main>

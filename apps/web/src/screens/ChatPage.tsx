@@ -5,16 +5,28 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { useAmmaStore } from '../state/store';
 import { askAmmaConversation, type AmmaChatTurn } from '../services/ammaChat';
 import { auth, firebaseConfigured } from '../services/firebase';
-import { nativeUsageBridge } from '../services/androidUsage';
-import { speak } from '../services/speech';
+import {
+  nativeUsageBridge,
+  requestNativeContactsPermission,
+  type NativeContactMatch,
+} from '../services/androidUsage';
+import {
+  executeVoiceCommand,
+  launchMessageToContact,
+  parseVoiceCommand,
+  type VoiceCommandResult,
+} from '../services/voiceCommands';
+import {
+  speakVoiceReply,
+  startSpeechCapture,
+  stopSpeechCapture,
+  stopVoiceReply,
+  subscribeNativeSpeech,
+  type BrowserRecognition,
+} from '../services/voiceInput';
 import { Badge, Button, Card, PageHeader } from '../components/ui';
 
 type ChatLine=AmmaChatTurn&{id:string};
-type BrowserRecognitionResult={transcript:string};
-type BrowserRecognitionEvent={results:ArrayLike<ArrayLike<BrowserRecognitionResult>>};
-type BrowserRecognition={lang:string;continuous:boolean;interimResults:boolean;maxAlternatives:number;onresult:((event:BrowserRecognitionEvent)=>void)|null;onerror:((event:{error?:string})=>void)|null;onend:(()=>void)|null;start:()=>void;stop:()=>void};
-type BrowserRecognitionConstructor=new()=>BrowserRecognition;
-declare global{interface Window{SpeechRecognition?:BrowserRecognitionConstructor;webkitSpeechRecognition?:BrowserRecognitionConstructor}}
 
 export function ChatPage(){
   const profile=useAmmaStore(state=>state.profile);
@@ -25,18 +37,16 @@ export function ChatPage(){
   const [listening,setListening]=useState(false);
   const [voiceReplies,setVoiceReplies]=useState(()=>localStorage.getItem('amma-chat-voice-enabled')!=='false');
   const [status,setStatus]=useState('');
+  const [pendingAction,setPendingAction]=useState<VoiceCommandResult|null>(null);
   const [chatMode,setChatMode]=useState<'cloud'|'local'>(firebaseConfigured&&auth?.currentUser?'cloud':'local');
   const endRef=useRef<HTMLDivElement>(null);
   const recognitionRef=useRef<BrowserRecognition|null>(null);
+  const pendingVoiceCmdRef=useRef('');
 
   useEffect(()=>auth?onAuthStateChanged(auth,user=>{const isSignedIn=Boolean(user);setSignedIn(isSignedIn);setChatMode(firebaseConfigured&&isSignedIn?'cloud':'local')}):undefined,[]);
   useEffect(()=>{endRef.current?.scrollIntoView({behavior:'smooth',block:'end'})},[messages,busy]);
 
-  const speakReply=useCallback((text:string)=>{
-    const bridge=nativeUsageBridge();
-    if(bridge){bridge.speak(text,profile.language);return}
-    speak(text,profile.language);
-  },[profile.language]);
+  const speakReply=useCallback((text:string)=>{speakVoiceReply(text,profile.language)},[profile.language]);
 
   const sendMessage=useCallback(async(override?:string)=>{
     const content=(override??draft).trim();
@@ -45,8 +55,22 @@ export function ChatPage(){
     const userTurn:AmmaChatTurn={role:'user',content};
     const priorTurns=messages.map<AmmaChatTurn>(({role,content:text})=>({role,content:text}));
     const history:AmmaChatTurn[]=[...priorTurns,userTurn].slice(-12);
-    setMessages(current=>[...current,userMessage]);setDraft('');setBusy(true);setStatus('');
+    setMessages(current=>[...current,userMessage]);setDraft('');setBusy(true);setStatus('');setPendingAction(null);
     try{
+      if(parseVoiceCommand(content)){
+        const action=await executeVoiceCommand(content);
+        if(action.status==='needs_contacts_permission'){
+          pendingVoiceCmdRef.current=content;
+          if(nativeUsageBridge()?.requestContactsPermission)requestNativeContactsPermission();
+        }else{
+          pendingVoiceCmdRef.current='';
+        }
+        if(action.status==='needs_selection'||action.status==='needs_contacts_permission')setPendingAction(action);
+        if(action.status!=='executed')setStatus(action.detail);
+        setMessages(current=>[...current,{id:crypto.randomUUID(),role:'assistant',content:action.spokenReply}]);
+        if(voiceReplies)speakReply(action.spokenReply);
+        return;
+      }
       const result=await askAmmaConversation({messages:history,language:profile.language,style:profile.style});
       setChatMode(result.mode);
       if(result.notice)setStatus(result.notice);
@@ -56,31 +80,51 @@ export function ChatPage(){
     finally{setBusy(false)}
   },[busy,draft,messages,profile.language,profile.style,speakReply,voiceReplies]);
 
-  useEffect(()=>{
-    const onResult=(event:Event)=>{const detail=(event as CustomEvent<{transcript?:string}>).detail,transcript=detail?.transcript?.trim();setListening(false);if(transcript)void sendMessage(transcript)};
-    const onError=(event:Event)=>{const detail=(event as CustomEvent<{message?:string}>).detail;setListening(false);setStatus(detail?.message||'Voice input could not start.')};
-    window.addEventListener('amma-speech-result',onResult);window.addEventListener('amma-speech-error',onError);
-    return()=>{window.removeEventListener('amma-speech-result',onResult);window.removeEventListener('amma-speech-error',onError)};
-  },[sendMessage]);
+  useEffect(()=>subscribeNativeSpeech(
+    transcript=>{setListening(false);void sendMessage(transcript)},
+    message=>{setListening(false);setStatus(message)},
+  ),[sendMessage]);
 
-  useEffect(()=>()=>{recognitionRef.current?.stop();nativeUsageBridge()?.stopSpeechRecognition();nativeUsageBridge()?.stopSpeaking();if('speechSynthesis'in window)window.speechSynthesis.cancel()},[]);
+  useEffect(()=>{
+    const onContactsPerm=(event:Event)=>{
+      const granted=Boolean((event as CustomEvent<{granted?:boolean}>).detail?.granted);
+      if(!granted||!pendingVoiceCmdRef.current)return;
+      const retryText=pendingVoiceCmdRef.current;
+      pendingVoiceCmdRef.current='';
+      void executeVoiceCommand(retryText).then(action=>{
+        setPendingAction(action.status==='needs_selection'?action:null);
+        setStatus(action.status==='executed'?'':action.detail);
+        setMessages(current=>[...current,{id:crypto.randomUUID(),role:'assistant',content:action.spokenReply}]);
+        if(voiceReplies)speakReply(action.spokenReply);
+      });
+    };
+    window.addEventListener('amma-contacts-permission',onContactsPerm);
+    return()=>window.removeEventListener('amma-contacts-permission',onContactsPerm);
+  },[speakReply,voiceReplies]);
+
+  useEffect(()=>()=>{stopSpeechCapture(recognitionRef.current);stopVoiceReply()},[]);
 
   const startVoice=()=>{
-    setStatus('');
-    const bridge=nativeUsageBridge();
-    if(bridge){setListening(true);bridge.startSpeechRecognition(profile.language);return}
-    const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-    if(!Recognition){setStatus('Voice input is not available in this browser. Use the Android app or type your message.');return}
-    const recognizer=new Recognition();recognizer.lang=({en:'en-IN',te:'te-IN',hi:'hi-IN',tenglish:'en-IN'} as Record<string,string>)[profile.language]||'en-IN';recognizer.continuous=false;recognizer.interimResults=false;recognizer.maxAlternatives=1;
-    recognizer.onresult=event=>{const transcript=event.results[0]?.[0]?.transcript?.trim();setListening(false);if(transcript)void sendMessage(transcript);else setStatus('I did not catch that. Try speaking again.')};
-    recognizer.onerror=event=>{setListening(false);setStatus(event.error==='not-allowed'?'Microphone permission was not granted.':'I could not hear that clearly. Please try again.')};
-    recognizer.onend=()=>setListening(false);
-    recognitionRef.current=recognizer;setListening(true);try{recognizer.start()}catch{setListening(false);setStatus('Voice input could not start. Please try again.')}
+    setStatus('');setListening(true);
+    recognitionRef.current=startSpeechCapture({
+      language:profile.language,
+      onTranscript:transcript=>{void sendMessage(transcript)},
+      onError:message=>setStatus(message),
+      onEnd:()=>setListening(false),
+    });
   };
 
-  const stopVoice=()=>{recognitionRef.current?.stop();nativeUsageBridge()?.stopSpeechRecognition();setListening(false)};
-  const clearConversation=()=>{setMessages([]);setDraft('');setStatus('');nativeUsageBridge()?.stopSpeaking();if('speechSynthesis'in window)window.speechSynthesis.cancel()};
-  const setVoice=(enabled:boolean)=>{setVoiceReplies(enabled);localStorage.setItem('amma-chat-voice-enabled',String(enabled));if(!enabled){nativeUsageBridge()?.stopSpeaking();if('speechSynthesis'in window)window.speechSynthesis.cancel()}};
+  const stopVoice=()=>{stopSpeechCapture(recognitionRef.current);setListening(false)};
+  const clearConversation=()=>{setMessages([]);setDraft('');setStatus('');setPendingAction(null);stopVoiceReply()};
+  const setVoice=(enabled:boolean)=>{setVoiceReplies(enabled);localStorage.setItem('amma-chat-voice-enabled',String(enabled));if(!enabled)stopVoiceReply()};
+  const pickContact=(candidate:NativeContactMatch)=>{
+    if(!pendingAction?.command||pendingAction.command.type!=='send_message')return;
+    const outcome=launchMessageToContact(candidate,pendingAction.command.message,pendingAction.command.app);
+    setPendingAction(null);
+    setStatus(outcome.status==='executed'?'':outcome.detail);
+    setMessages(current=>[...current,{id:crypto.randomUUID(),role:'assistant',content:outcome.spokenReply}]);
+    if(voiceReplies)speakReply(outcome.spokenReply);
+  };
   const canChat=true;
   const cloudReady=firebaseConfigured&&signedIn&&chatMode==='cloud';
 
@@ -96,6 +140,8 @@ export function ChatPage(){
         <div ref={endRef}/>
       </div>
       {status&&<p className="chat-status" role="status">{status}</p>}
+      {pendingAction?.status==='needs_contacts_permission'&&nativeUsageBridge()?.requestContactsPermission&&<div className="chat-status-actions"><Button variant="secondary" onClick={()=>requestNativeContactsPermission()}>Allow Android Contacts</Button><Link className="text-link" to="/voice">Or manage quick contacts</Link></div>}
+      {pendingAction?.status==='needs_selection'&&pendingAction.candidates&&<div className="chat-status-actions">{pendingAction.candidates.map(candidate=><Button key={`${candidate.name}-${candidate.phone}`} variant="secondary" onClick={()=>pickContact(candidate)}>{candidate.name} ({candidate.phone})</Button>)}</div>}
       <form className="chat-composer" onSubmit={event=>{event.preventDefault();void sendMessage()}}><label className="sr-only" htmlFor="amma-chat-input">Message Amma</label><textarea id="amma-chat-input" value={draft} maxLength={700} disabled={!canChat||busy} onChange={event=>setDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void sendMessage()}}} placeholder="Tell Amma what’s on your mind…" rows={2}/><div className="chat-composer-actions"><small>Up to 700 characters · Enter to send</small><div>{listening?<Button type="button" variant="danger" onClick={stopVoice}><MicOff size={17}/>Stop listening</Button>:<Button type="button" variant="secondary" disabled={!canChat||busy} aria-label="Speak to Amma" onClick={startVoice}><Mic size={17}/>Speak</Button>}<Button type="submit" disabled={!canChat||busy||!draft.trim()}><Send size={16}/>Send</Button></div></div></form>
       <p className="chat-privacy">The microphone is used only after you tap Speak. Your device or browser speech service transcribes it and may process audio under its own terms. Amma sends up to 12 recent text turns to Gemini for replies; chat history stays in this open page and is not saved to Amma’s database.</p>
     </Card>
