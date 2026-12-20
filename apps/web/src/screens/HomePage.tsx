@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowRight, BellRing, BookOpen, Check, CheckCheck, Clock3, MapPin, Navigation, Sparkles, Target, Utensils } from 'lucide-react';
 import { useAmmaStore } from '../state/store';
 import { AmmaCard, Badge, Button, Card, PageHeader, SectionTitle, Stat } from '../components/ui';
+import { DailyScreenTimeCard } from '../components/DailyScreenTimeCard';
 import { Link } from 'react-router-dom';
 import { generateAmmaText } from '../services/messages';
 import { playAmmaVoice } from '../services/ammaVoice';
@@ -59,6 +60,7 @@ export function HomePage() {
         </div>
         <Card className="next-class-card"><SectionTitle title={t('nextClass')}/>{nextClass ? <><div className="class-time"><span>{nextClass.start}</span><Badge tone="soft">Today</Badge></div><h3>{nextClass.subject}</h3><p>{nextClass.room||(getClassLocation(nextClass.id)?'Saved class GPS location':'Location not set')}{nextClass.professor?` - ${nextClass.professor}`:''}</p><Link className="text-link" to="/timetable">View class details <ArrowRight size={14}/></Link></> : <p>{todayClasses.length?'All your classes for today are finished.':'No classes scheduled today.'}</p>}</Card>
         <Card className="care-progress"><div className="care-progress-head"><span className="progress-icon"><Check size={18}/></span><span><b>Small things count</b><small>Your daily care checklist</small></span><b className="care-count">{careDone}/{careItems.length}</b></div><div className="progress-track"><span style={{width: `${careItems.length ? careDone / careItems.length * 100 : 0}%`}}/></div><Link className="text-link" to="/care">Edit meals and care times <ArrowRight size={14}/></Link></Card>
+        <DailyScreenTimeCard compact/>
       </div>
     </div>
     <div className="mobile-bottom-action"><Button onClick={() => window.dispatchEvent(new CustomEvent('amma-action', { detail: 'leaving' }))}><Navigation size={17}/>{t('leaving')}</Button></div>

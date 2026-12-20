@@ -155,7 +155,7 @@ export const useAmmaStore = create<AmmaState>()(persist((set, get) => ({
   addTask: (task) => set((s) => {const item={ ...task, id: crypto.randomUUID(), approved: true };void localDb.tasks.put(item);return { tasks: [...s.tasks,item] };}),
   approveTask: (id) => set((s) => {const tasks=s.tasks.map((task) => task.id === id ? { ...task, approved: !task.approved } : task);void localDb.tasks.bulkPut(tasks);return {tasks};}),
   setGmailItems:(items)=>set({gmailItems:items}),
-  reviewGmailItem:(id,state)=>set((s)=>({gmailItems:s.gmailItems.map(item=>item.id===id?{...item,state}:item),tasks:state==='approved'?(()=>{const found=s.gmailItems.find(item=>item.id===id);return found?.dueDate&&!s.tasks.some(task=>task.title===found.subject)?[...s.tasks,{id:crypto.randomUUID(),title:found.subject,due:found.dueDate,kind:found.type,approved:true}]:s.tasks})():s.tasks})),
+  reviewGmailItem:(id,state)=>set((s)=>({gmailItems:s.gmailItems.map(item=>item.id===id?{...item,state}:item),tasks:state==='approved'?(()=>{const found=s.gmailItems.find(item=>item.id===id);if(!found||s.tasks.some(task=>task.title===found.subject))return s.tasks;const now=new Date(),fallbackDue=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;const nextTask={id:crypto.randomUUID(),title:found.subject,due:found.dueDate||fallbackDue,kind:found.type,approved:true};void localDb.tasks.put(nextTask);return [...s.tasks,nextTask];})():s.tasks})),
   setFocusRules:(focusRules)=>set({focusRules}),
   setFocusActive:(focusActive)=>set({focusActive}),
   addFocusMinutes:(minutes)=>set((s)=>({focusLog:[...s.focusLog,{day:new Date().toLocaleDateString(),minutes}]})),

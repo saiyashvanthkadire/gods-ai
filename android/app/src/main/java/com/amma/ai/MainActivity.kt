@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
@@ -27,11 +28,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.webkit.WebViewAssetLoader
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -46,6 +49,7 @@ class MainActivity : Activity() {
     private var textToSpeechReady = false
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var pendingGeoOrigin: String? = null
+    private var pendingOAuthJson: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,20 +82,49 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     val uri = request?.url ?: return null
-                    if (uri.host != WebViewAssetLoader.DEFAULT_DOMAIN) return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                    return assetLoader.shouldInterceptRequest(uri)
+                    if (uri.host == WebViewAssetLoader.DEFAULT_DOMAIN) {
+                        return assetLoader.shouldInterceptRequest(uri)
+                    }
+                    if (uri.scheme.equals("https", ignoreCase = true)) {
+                        // Allow external HTTPS requests (Firebase Auth, Firestore, Functions, OpenStreetMap, API).
+                        return null
+                    }
+                    return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                 }
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    return request?.url?.host != WebViewAssetLoader.DEFAULT_DOMAIN
+                    val uri = request?.url ?: return false
+                    if (uri.host == WebViewAssetLoader.DEFAULT_DOMAIN) return false
+                    if (request.isForMainFrame && (uri.scheme.equals("https", true) || uri.scheme.equals("http", true))) {
+                        openExternalUrl(uri.toString())
+                    }
+                    return true
                 }
             }
         }
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
+        val isNightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(if (isNightMode) 0xFF141C18.toInt() else 0xFFFFF6EC.toInt())
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
         }
-        setContentView(webView)
+        // Apply system bar + display cutout insets to the parent container because WebView ignores its own padding on Android 15 edge-to-edge.
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        WindowCompat.getInsetsController(window, rootContainer).apply {
+            isAppearanceLightStatusBars = !isNightMode
+            isAppearanceLightNavigationBars = !isNightMode
+        }
+        setContentView(rootContainer)
+        ViewCompat.requestApplyInsets(rootContainer)
+        handleOAuthIntent(intent)
         webView.loadUrl("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/")
         textToSpeech = TextToSpeech(this) { status ->
             textToSpeechReady = status == TextToSpeech.SUCCESS
@@ -99,10 +132,60 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) setIntent(intent)
+        handleOAuthIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         UsageTracking.onAppResume(this)
         if (::webView.isInitialized) webView.post { webView.evaluateJavascript("window.dispatchEvent(new Event('amma-native-resume'))", null) }
+    }
+
+    fun openExternalUrl(url: String): Boolean {
+        val parsed = try { Uri.parse(url) } catch (_: Exception) { null } ?: return false
+        val scheme = parsed.scheme?.lowercase() ?: return false
+        if (scheme != "https" && scheme != "http") return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, parsed).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun consumePendingOAuthJson(): String {
+        val current = pendingOAuthJson ?: return ""
+        pendingOAuthJson = null
+        return current
+    }
+
+    private fun handleOAuthIntent(incoming: Intent?) {
+        val data = incoming?.data ?: return
+        if (data.scheme != "godsi" || data.host != "oauth") return
+        val rawParams = data.encodedFragment?.takeIf { it.isNotBlank() } ?: data.encodedQuery.orEmpty()
+        if (rawParams.isBlank()) return
+        val paramUri = Uri.parse("https://oauth.local/?$rawParams")
+        val token = paramUri.getQueryParameter("access_token").orEmpty().trim()
+        val route = paramUri.getQueryParameter("route").orEmpty().trim().ifEmpty { "/gmail" }
+        val error = paramUri.getQueryParameter("error").orEmpty().trim()
+        if (token.isEmpty() && error.isEmpty()) return
+        val payload = JSONObject()
+            .put("accessToken", token)
+            .put("route", route)
+            .put("error", error)
+            .toString()
+        pendingOAuthJson = payload
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('amma-native-oauth',{detail:$payload}))",
+                    null
+                )
+            }
+        }
     }
 
     override fun onBackPressed() {
@@ -155,7 +238,6 @@ class MainActivity : Activity() {
                 override fun onEndOfSpeech() = Unit
                 override fun onPartialResults(partialResults: Bundle?) = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                override fun onSegmentResults(segmentResults: Bundle?) = Unit
                 override fun onEndOfSegmentedSession() = Unit
                 override fun onError(error: Int) {
                     destroyRecognizer()
@@ -589,22 +671,24 @@ class MainActivity : Activity() {
         return JSONObject().put("ok", true).put("contacts", contacts).toString()
     }
 
-    /** Opens WhatsApp directly to the target phone number with an optional pre-filled message. */
+    /** Opens WhatsApp directly to the target phone number, or WhatsApp's own contact picker when phoneDigits is blank. */
     fun openWhatsAppChatJson(phoneDigits: String, message: String): String {
         val cleanPhone = phoneDigits.replace(Regex("[^0-9]"), "")
-        if (cleanPhone.length < 7) {
+        if (phoneDigits.isNotBlank() && cleanPhone.length < 7) {
             return JSONObject().put("ok", false).put("error", "Valid phone number is required for WhatsApp.").toString()
         }
         val encodedText = Uri.encode(message)
-        val nativeScheme = if (message.isBlank()) {
-            "whatsapp://send?phone=$cleanPhone"
-        } else {
-            "whatsapp://send?phone=$cleanPhone&text=$encodedText"
+        val nativeScheme = when {
+            cleanPhone.isEmpty() && message.isNotBlank() -> "whatsapp://send?text=$encodedText"
+            cleanPhone.isEmpty() -> "whatsapp://send"
+            message.isBlank() -> "whatsapp://send?phone=$cleanPhone"
+            else -> "whatsapp://send?phone=$cleanPhone&text=$encodedText"
         }
-        val webFallback = if (message.isBlank()) {
-            "https://wa.me/$cleanPhone"
-        } else {
-            "https://wa.me/$cleanPhone?text=$encodedText"
+        val webFallback = when {
+            cleanPhone.isEmpty() && message.isNotBlank() -> "https://wa.me/?text=$encodedText"
+            cleanPhone.isEmpty() -> "https://wa.me/"
+            message.isBlank() -> "https://wa.me/$cleanPhone"
+            else -> "https://wa.me/$cleanPhone?text=$encodedText"
         }
         val whatsappPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
         val installedPkg = whatsappPackages.firstOrNull { pkg ->
@@ -662,6 +746,7 @@ class MainActivity : Activity() {
 private class AmmaNativeBridge(private val activity: MainActivity) {
     @JavascriptInterface fun getStatus(): String = UsageTracking.status(activity).toString()
     @JavascriptInterface fun getTodayUsage(): String = UsageTracking.todayUsage(activity).toString()
+    @JavascriptInterface fun getAllTodayUsage(): String = UsageTracking.allAppsUsageToday(activity).toString()
     @JavascriptInterface fun saveConfig(json: String): String = try { UsageTracking.saveConfig(activity, json) } catch (error: Exception) { JSONObject().put("saved", false).put("error", error.message ?: "Invalid usage settings").toString() }
     @JavascriptInterface fun clearConfig() { activity.runOnUiThread { UsageTracking.clearConfig(activity) } }
     @JavascriptInterface fun openUsageAccessSettings() { activity.runOnUiThread { UsageTracking.openUsageSettings(activity) } }
@@ -683,6 +768,8 @@ private class AmmaNativeBridge(private val activity: MainActivity) {
     @JavascriptInterface fun showNotification(title: String, body: String, tag: String) { activity.runOnUiThread { activity.showLocalNotification(title, body, tag) } }
     @JavascriptInterface fun notificationsAllowed(): Boolean = UsageTracking.notificationsAllowed(activity)
     @JavascriptInterface fun getLastKnownLocation(): String = activity.getLastKnownLocationJson()
+    @JavascriptInterface fun openExternalUrl(url: String): Boolean = activity.openExternalUrl(url)
+    @JavascriptInterface fun consumePendingOAuth(): String = activity.consumePendingOAuthJson()
 }
 
 private class BundledAppHandler(private val assets: android.content.res.AssetManager) : WebViewAssetLoader.PathHandler {
@@ -700,3 +787,4 @@ private class BundledAppHandler(private val assets: android.content.res.AssetMan
         return try { WebResourceResponse(mime, "UTF-8", assets.open(actualPath)) } catch (_: Exception) { null }
     }
 }
+

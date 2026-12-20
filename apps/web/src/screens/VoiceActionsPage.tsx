@@ -29,6 +29,8 @@ import {
   importPhoneContactsToStore,
   importVcfTextToStore,
   launchMessageToContact,
+  openWhatsAppContactPicker,
+  pickSingleContactFromDevice,
   type VoiceCommandResult,
 } from '../services/voiceCommands';
 import {
@@ -71,6 +73,9 @@ export function VoiceActionsPage() {
   const [contactError, setContactError] = useState('');
   const [quickPhone, setQuickPhone] = useState('');
   const [importStatus, setImportStatus] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerContacts, setPickerContacts] = useState<NativeContactMatch[]>([]);
+  const [contactSearch, setContactSearch] = useState('');
 
   const recognitionRef = useRef<BrowserRecognition | null>(null);
   const pendingCommandRef = useRef<string>('');
@@ -82,6 +87,8 @@ export function VoiceActionsPage() {
       setLastTranscript(cleaned);
       setCommandText('');
       setQuickPhone('');
+      setPickerOpen(false);
+      setContactSearch('');
       const outcome = await executeVoiceCommand(cleaned);
       if (outcome.status === 'needs_contacts_permission') {
         pendingCommandRef.current = cleaned;
@@ -179,8 +186,29 @@ export function VoiceActionsPage() {
   const handlePickCandidate = (candidate: NativeContactMatch) => {
     if (!result?.command || result.command.type !== 'send_message') return;
     const outcome = launchMessageToContact(candidate, result.command.message, result.command.app);
+    setPickerOpen(false);
     setResult(outcome);
     if (voiceFeedback) speakVoiceReply(outcome.spokenReply, profile.language);
+  };
+
+  const handleOpenContactSelector = async () => {
+    if (!result?.command || result.command.type !== 'send_message') return;
+    const picked = await pickSingleContactFromDevice();
+    if (picked.contact) {
+      const outcome = launchMessageToContact(picked.contact, result.command.message, result.command.app);
+      setPickerOpen(false);
+      setResult(outcome);
+      if (voiceFeedback) speakVoiceReply(outcome.spokenReply, profile.language);
+      return;
+    }
+    if (picked.permissionRequired && isNativeAndroid) {
+      pendingCommandRef.current = lastTranscript;
+      requestNativeContactsPermission();
+      return;
+    }
+    setPickerContacts(picked.contacts);
+    setContactSearch('');
+    setPickerOpen(true);
   };
 
   const handleSaveContact = (event: React.FormEvent) => {
@@ -202,6 +230,14 @@ export function VoiceActionsPage() {
     if (!q) return installedApps.slice(0, 24);
     return installedApps.filter((app) => app.label.toLowerCase().includes(q)).slice(0, 24);
   }, [appFilter, installedApps]);
+
+  const filteredPickerContacts = useMemo(() => {
+    const q = contactSearch.trim().toLowerCase();
+    if (!q) return pickerContacts.slice(0, 30);
+    return pickerContacts
+      .filter((c) => c.name.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q))
+      .slice(0, 30);
+  }, [contactSearch, pickerContacts]);
 
   return (
     <div className="page voice-page">
@@ -302,15 +338,73 @@ export function VoiceActionsPage() {
               </div>
 
               {result.command?.type === 'send_message' && (
-                <div className="voice-parsed-grid">
-                  <div>
-                    <small>Recipient ({result.command.app})</small>
-                    <b>{result.command.recipient}</b>
+                <>
+                  <div className="voice-parsed-grid">
+                    <div>
+                      <small>Recipient ({result.command.app})</small>
+                      <b>{result.command.recipient}</b>
+                    </div>
+                    <div>
+                      <small>Message</small>
+                      <b>{result.command.message || '(Open chat)'}</b>
+                    </div>
                   </div>
-                  <div>
-                    <small>Message</small>
-                    <b>{result.command.message}</b>
+                  <div className="voice-action-bar">
+                    <Button type="button" onClick={() => void handleOpenContactSelector()}>
+                      <UserCheck size={16} />
+                      Select Contact
+                    </Button>
+                    {(result.command.app === 'WhatsApp' || result.command.app === 'WhatsApp Business') && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => {
+                          if (result.command?.type !== 'send_message') return;
+                          const outcome = openWhatsAppContactPicker(result.command.message, result.command.app);
+                          setPickerOpen(false);
+                          setResult(outcome);
+                          if (voiceFeedback) speakVoiceReply(outcome.spokenReply, profile.language);
+                        }}
+                      >
+                        <MessageSquareShare size={16} />
+                        Choose directly in WhatsApp
+                      </Button>
+                    )}
                   </div>
+                </>
+              )}
+
+              {pickerOpen && result.command?.type === 'send_message' && (
+                <div className="voice-candidate-list">
+                  <small>
+                    Select a person to open {result.command.app} with &ldquo;{result.command.message || 'chat'}&rdquo;:
+                  </small>
+                  <input
+                    className="text-input"
+                    value={contactSearch}
+                    onChange={(event) => setContactSearch(event.target.value)}
+                    placeholder="Search contact name or phone number…"
+                  />
+                  {filteredPickerContacts.length > 0 ? (
+                    filteredPickerContacts.map((candidate) => (
+                      <button
+                        key={`picker-${candidate.name}-${candidate.phone}`}
+                        type="button"
+                        className="voice-candidate-btn"
+                        onClick={() => handlePickCandidate(candidate)}
+                      >
+                        <span>
+                          <b>{candidate.name}</b>
+                          <small>{candidate.phone}</small>
+                        </span>
+                        <MessageSquareShare size={16} />
+                      </button>
+                    ))
+                  ) : (
+                    <p className="muted-copy">
+                      No saved contacts matched. Add a number below, import a .vcf contacts file, or tap &ldquo;Choose directly in WhatsApp&rdquo;.
+                    </p>
+                  )}
                 </div>
               )}
 

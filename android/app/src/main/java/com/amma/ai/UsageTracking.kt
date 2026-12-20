@@ -4,6 +4,7 @@ import android.app.AppOpsManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -134,16 +135,151 @@ internal object UsageTracking {
         NotificationManagerCompat.from(context).notify(6201, notification)
     }
 
+    /** Returns today-only foreground usage totals for every launchable app used since local midnight. */
+    fun allAppsUsageToday(context: Context): JSONObject {
+        val today = LocalDate.now().toString()
+        if (!hasUsageAccess(context)) {
+            return JSONObject()
+                .put("usageAccess", false)
+                .put("date", today)
+                .put("totalMinutes", 0)
+                .put("totalSeconds", 0)
+                .put("apps", JSONArray())
+        }
+        val durationsMs = computeTodayForegroundMs(context)
+        val pm = context.packageManager
+        val homePkg = try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        } catch (_: Exception) {
+            null
+        }
+        val rows = mutableListOf<Triple<String, String, Long>>()
+        var totalMs = 0L
+        for ((pkg, ms) in durationsMs) {
+            if (ms < 1000L) continue
+            if (pkg == homePkg) continue
+            val isLaunchable = pkg == context.packageName || pm.getLaunchIntentForPackage(pkg) != null
+            if (!isLaunchable) continue
+            val label = try {
+                val info = pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(info)?.toString()?.trim().orEmpty().ifEmpty { pkg }
+            } catch (_: Exception) {
+                pkg
+            }
+            totalMs += ms
+            rows.add(Triple(pkg, label, ms))
+        }
+        rows.sortByDescending { it.third }
+        val apps = JSONArray()
+        for ((pkg, label, ms) in rows) {
+            val sec = (ms / 1000L).toInt()
+            val min = (ms / 60_000L).toInt()
+            apps.put(
+                JSONObject()
+                    .put("packageName", pkg)
+                    .put("label", label)
+                    .put("minutes", min)
+                    .put("seconds", sec)
+            )
+        }
+        return JSONObject()
+            .put("usageAccess", true)
+            .put("date", today)
+            .put("totalMinutes", (totalMs / 60_000L).toInt())
+            .put("totalSeconds", (totalMs / 1000L).toInt())
+            .put("apps", apps)
+    }
+
+    /**
+     * Computes exact foreground milliseconds per package strictly between local midnight today and now.
+     * Queries a lookback window before midnight to capture apps already open across 00:00, tracks
+     * per-activity components so intra-app transitions don't drop time, and closes sessions on screen-off.
+     */
+    private fun computeTodayForegroundMs(context: Context): Map<String, Long> {
+        val start = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val end = System.currentTimeMillis()
+        if (end <= start) return emptyMap()
+        val lookbackStart = start - 4 * 3600_000L
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val events = usm.queryEvents(lookbackStart, end)
+        val totals = hashMapOf<String, Long>()
+        val activeComponents = hashMapOf<String, MutableSet<String>>()
+        val packageStart = hashMapOf<String, Long>()
+        val event = UsageEvents.Event()
+
+        fun closePackageAt(pkg: String, ts: Long) {
+            val started = packageStart.remove(pkg) ?: return
+            val effectiveStart = maxOf(started, start)
+            val effectiveEnd = minOf(ts, end)
+            if (effectiveEnd > effectiveStart) {
+                totals[pkg] = (totals[pkg] ?: 0L) + (effectiveEnd - effectiveStart)
+            }
+        }
+
+        fun closeAllAt(ts: Long) {
+            val openPkgs = packageStart.keys.toList()
+            for (pkg in openPkgs) {
+                closePackageAt(pkg, ts)
+            }
+            activeComponents.clear()
+        }
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val t = event.timeStamp
+            val type = event.eventType
+
+            if (type == UsageEvents.Event.SCREEN_NON_INTERACTIVE ||
+                type == UsageEvents.Event.KEYGUARD_SHOWN ||
+                type == UsageEvents.Event.DEVICE_SHUTDOWN
+            ) {
+                closeAllAt(t)
+                continue
+            }
+
+            val pkg = event.packageName ?: continue
+            val cls = event.className ?: ""
+            @Suppress("DEPRECATION")
+            val isForeground = type == UsageEvents.Event.ACTIVITY_RESUMED ||
+                type == UsageEvents.Event.MOVE_TO_FOREGROUND
+            @Suppress("DEPRECATION")
+            val isBackground = type == UsageEvents.Event.ACTIVITY_PAUSED ||
+                type == UsageEvents.Event.MOVE_TO_BACKGROUND ||
+                type == UsageEvents.Event.ACTIVITY_STOPPED
+
+            if (isForeground) {
+                val components = activeComponents.getOrPut(pkg) { hashSetOf() }
+                components.add(cls)
+                if (!packageStart.containsKey(pkg)) {
+                    packageStart[pkg] = t
+                }
+            } else if (isBackground) {
+                val components = activeComponents[pkg]
+                if (components != null) {
+                    components.remove(cls)
+                    if (components.isEmpty()) {
+                        activeComponents.remove(pkg)
+                        closePackageAt(pkg, t)
+                    }
+                } else if (t > start && !packageStart.containsKey(pkg) && !totals.containsKey(pkg)) {
+                    // Fallback if app started earlier than lookback window and paused after midnight.
+                    totals[pkg] = (totals[pkg] ?: 0L) + (minOf(t, end) - start).coerceAtLeast(0L)
+                }
+            }
+        }
+        closeAllAt(end)
+        return totals
+    }
+
     private fun usageMinutes(context: Context, packages: JSONArray): Pair<JSONArray, Int> {
         val results = JSONArray()
         if (!hasUsageAccess(context)) return results to 0
-        val start = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val end = System.currentTimeMillis()
-        val stats = (context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager).queryAndAggregateUsageStats(start, end)
+        val durations = computeTodayForegroundMs(context)
         var total = 0
         for (i in 0 until packages.length()) {
             val pkg = packages.optString(i)
-            val minutes = ((stats[pkg]?.totalTimeInForeground ?: 0L) / 60_000L).toInt()
+            val minutes = ((durations[pkg] ?: 0L) / 60_000L).toInt()
             total += minutes
             results.put(JSONObject().put("packageName", pkg).put("minutes", minutes))
         }

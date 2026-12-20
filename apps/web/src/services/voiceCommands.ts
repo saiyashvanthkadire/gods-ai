@@ -613,6 +613,143 @@ export function importVcfTextToStore(vcfText: string): { added: number; message:
   };
 }
 
+/** Returns merged, deduplicated contacts from saved Quick Contacts and Android Contacts (when permitted). */
+export function getSelectableContacts(): {
+  contacts: NativeContactMatch[];
+  permissionRequired: boolean;
+} {
+  const { voiceContacts, defaultCountryCode } = useAmmaStore.getState();
+  const seen = new Set<string>();
+  const contacts: NativeContactMatch[] = [];
+
+  const pushContact = (name: string, phone: string) => {
+    const cleanName = name.trim();
+    const digits = normalizePhoneForWhatsApp(phone, defaultCountryCode);
+    if (!cleanName || digits.length < 7) return;
+    const key = `${cleanName.toLowerCase()}|${digits.slice(-10)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      contacts.push({ name: cleanName, phone });
+    }
+  };
+
+  for (const saved of voiceContacts) {
+    pushContact(saved.name, saved.phone);
+  }
+
+  let permissionRequired = false;
+  const nativeList = listNativeContacts();
+  if (nativeList) {
+    if (nativeList.permissionRequired) {
+      permissionRequired = true;
+    } else if (nativeList.ok) {
+      for (const entry of nativeList.contacts) {
+        pushContact(entry.name, entry.phone);
+      }
+    }
+  }
+
+  contacts.sort((a, b) => a.name.localeCompare(b.name));
+  return { contacts, permissionRequired };
+}
+
+/**
+ * Lets the user pick a single contact from Android's Contact Picker API (Chrome/Android)
+ * or returns the in-app selectable contacts list for native Android / Appilix / browsers.
+ */
+export async function pickSingleContactFromDevice(): Promise<{
+  ok: boolean;
+  contact?: NativeContactMatch;
+  contacts: NativeContactMatch[];
+  permissionRequired?: boolean;
+  cancelled?: boolean;
+  message?: string;
+}> {
+  const { contacts, permissionRequired } = getSelectableContacts();
+  const nativeBridge = nativeUsageBridge();
+
+  if (nativeBridge?.getAllContacts) {
+    return { ok: true, contacts, permissionRequired };
+  }
+
+  const contactsApi = (navigator as Navigator & {
+    contacts?: {
+      select: (props: string[], opts?: { multiple?: boolean }) => Promise<Array<{ name?: string[]; tel?: string[] }>>;
+    };
+  }).contacts;
+
+  if (contactsApi?.select) {
+    try {
+      const picked = await contactsApi.select(['name', 'tel'], { multiple: false });
+      const first = picked[0];
+      const name = first?.name?.[0]?.trim() || '';
+      const phone = first?.tel?.[0]?.trim() || '';
+      const store = useAmmaStore.getState();
+      const digits = normalizePhoneForWhatsApp(phone, store.defaultCountryCode);
+      if (name && digits.length >= 7) {
+        const exists = store.voiceContacts.some(
+          (c) =>
+            c.name.trim().toLowerCase() === name.toLowerCase() &&
+            normalizePhoneForWhatsApp(c.phone, store.defaultCountryCode).slice(-10) === digits.slice(-10),
+        );
+        if (!exists) store.addVoiceContact({ name, phone });
+        return { ok: true, contact: { name, phone }, contacts };
+      }
+      if (!picked.length) {
+        return { ok: false, cancelled: true, contacts, message: 'No contact selected.' };
+      }
+      return { ok: false, contacts, message: 'The selected contact does not have a valid phone number.' };
+    } catch {
+      return { ok: false, cancelled: true, contacts, message: 'Contact picker was closed.' };
+    }
+  }
+
+  return { ok: true, contacts, permissionRequired: false };
+}
+
+/** Opens WhatsApp's own "Send to..." contact picker with the spoken message already typed. */
+export function openWhatsAppContactPicker(message: string, app = 'WhatsApp'): VoiceCommandResult {
+  const command: ParsedVoiceCommand = {
+    type: 'send_message',
+    app,
+    recipient: 'Choose in WhatsApp',
+    message,
+    raw: `Open WhatsApp with "${message}"`,
+  };
+  const nativeBridge = nativeUsageBridge();
+  if (nativeBridge?.openWhatsAppChat) {
+    const res = openNativeWhatsAppChat('', message);
+    if (res?.ok) {
+      return {
+        status: 'executed',
+        command,
+        spokenReply: 'Opening WhatsApp. Select the person in WhatsApp and tap Send.',
+        detail: message
+          ? `Opened WhatsApp contact picker with "${message}" ready—select the person in WhatsApp and tap Send.`
+          : 'Opened WhatsApp.',
+      };
+    }
+    return {
+      status: 'error',
+      command,
+      spokenReply: res?.error || 'Could not open WhatsApp on this phone.',
+      detail: res?.error || 'Could not open WhatsApp on this phone.',
+    };
+  }
+
+  const url = message ? `https://wa.me/?text=${encodeURIComponent(message)}` : 'https://wa.me/';
+  openExternalLink(url);
+  return {
+    status: 'executed',
+    command,
+    openedUrl: url,
+    spokenReply: 'Opening WhatsApp. Select the person in WhatsApp and tap Send.',
+    detail: message
+      ? `Opened WhatsApp with "${message}" ready—choose the contact inside WhatsApp and tap Send.`
+      : 'Opened WhatsApp.',
+  };
+}
+
 /** Opens the requested messaging app pre-filled for the exact chosen contact only. */
 export function launchMessageToContact(
   contact: NativeContactMatch,

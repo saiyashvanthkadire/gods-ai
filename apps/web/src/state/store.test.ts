@@ -81,5 +81,22 @@ describe('useAmmaStore', () => {
     const matching = useAmmaStore.getState().tasks.filter((t) => t.title === 'OS Assignment 3');
     expect(matching).toHaveLength(1);
     expect(useAmmaStore.getState().gmailItems[0].state).toBe('approved');
+
+    // Items without a detected due date still create a task when approved.
+    useAmmaStore.getState().setGmailItems([
+      {
+        id: 'g2',
+        sender: 'lab@college.edu',
+        subject: 'Chemistry Lab Viva',
+        type: 'Exam',
+        dueDate: null,
+        confidence: 0.6,
+        state: 'pending',
+      },
+    ]);
+    useAmmaStore.getState().reviewGmailItem('g2', 'approved');
+    const noDateTask = useAmmaStore.getState().tasks.find((t) => t.title === 'Chemistry Lab Viva');
+    expect(noDateTask).toBeTruthy();
+    expect(noDateTask?.due).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });

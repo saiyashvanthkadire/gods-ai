@@ -34,6 +34,8 @@ import { startLocalScheduler } from '../services/localScheduler';
 import { startCloudSync } from '../services/cloudSync';
 import { checkClassPresence, checkCollegeArrival, getPlaces, locate, startCollegeWatch } from '../services/geo';
 import { localDb, recordLocalEvent } from '../services/offlineDb';
+import { getTodayScreenTimeSnapshot, purgeStaleScreenTime, recordWebActiveSeconds, syncAndroidScreenTimeToCloud } from '../services/screenTime';
+import { consumePendingNativeOAuth, type NativeOAuthPayload } from '../services/androidUsage';
 
 const destinations = [
   { to: '/', key: 'home', icon: Home },
@@ -41,6 +43,14 @@ const destinations = [
   { to: '/attendance', key: 'attendance', icon: ChartNoAxesColumnIncreasing },
   { to: '/care', key: 'careStudy', icon: HeartHandshake },
   { to: '/settings', key: 'settings', icon: Settings },
+] as const;
+
+const mobileDestinations = [
+  { to: '/', key: 'home', icon: Home, isVoice: false },
+  { to: '/timetable', key: 'timetable', icon: CalendarDays, isVoice: false },
+  { to: '/voice', key: 'voice', icon: Mic, isVoice: true },
+  { to: '/attendance', key: 'attendance', icon: ChartNoAxesColumnIncreasing, isVoice: false },
+  { to: '/care', key: 'careStudy', icon: HeartHandshake, isVoice: false },
 ] as const;
 
 export function App() {
@@ -59,7 +69,11 @@ export function App() {
   const [guestMode, setGuestMode] = useState(() => localStorage.getItem('amma-guest-mode') === 'true');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
-  const activeIndex = Math.max(0, destinations.findIndex((d) => d.to === location.pathname));
+  const mobileLabel = (key: (typeof mobileDestinations)[number]['key']) => {
+    if (key === 'voice') return 'Voice';
+    if (key === 'careStudy' && i18n.language.startsWith('en')) return 'Care';
+    return t(key);
+  };
 
   useEffect(() => {
     if (!auth) return;
@@ -92,6 +106,54 @@ export function App() {
 
   useEffect(() => startCloudSync(), []);
   useEffect(() => startLocalScheduler(), []);
+  useEffect(() => {
+    purgeStaleScreenTime();
+    const syncNativeIfReady = () => {
+      const snap = getTodayScreenTimeSnapshot();
+      if (snap.source === 'android' && snap.usageAccess) {
+        void syncAndroidScreenTimeToCloud(snap);
+      }
+    };
+    syncNativeIfReady();
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      purgeStaleScreenTime();
+      if (document.visibilityState === 'visible') {
+        recordWebActiveSeconds(1);
+        ticks += 1;
+        if (ticks % 30 === 0) syncNativeIfReady();
+      }
+    }, 1_000);
+    window.addEventListener('amma-native-resume', syncNativeIfReady);
+    const storeNativeToken = (payload: NativeOAuthPayload | null) => {
+      if (!payload?.accessToken) return;
+      const isClassroom = payload.route === '/classroom';
+      try {
+        sessionStorage.setItem(
+          isClassroom ? 'amma-classroom-session-token-v1' : 'amma-gmail-session-token-v1',
+          payload.accessToken,
+        );
+        sessionStorage.setItem(isClassroom ? 'amma-classroom-pending-scan' : 'amma-gmail-pending-scan', '1');
+      } catch {
+        /* Ignore storage errors. */
+      }
+      if (payload.route && payload.route !== location.pathname) {
+        navigate(payload.route);
+      }
+    };
+    const onNativeOAuth = (event: Event) => {
+      storeNativeToken((event as CustomEvent<NativeOAuthPayload>).detail || null);
+    };
+    const pendingOAuth = consumePendingNativeOAuth();
+    if (pendingOAuth) storeNativeToken(pendingOAuth);
+    window.addEventListener('amma-native-oauth', onNativeOAuth);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('amma-native-resume', syncNativeIfReady);
+      window.removeEventListener('amma-native-oauth', onNativeOAuth);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(()=>{
     let active=true,stop:(()=>void)|undefined;
     void listenForForegroundPush(async(title,incomingBody,data)=>{
@@ -281,7 +343,7 @@ export function App() {
     {drawerOpen && <button className="drawer-scrim" aria-label="Close navigation" onClick={() => setDrawerOpen(false)} />}
     <aside className={`sidebar ${drawerOpen ? 'drawer-open' : ''}`}>{nav}</aside>
     <main className="main-column">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label={t('openMenu')} onClick={() => setDrawerOpen(!drawerOpen)}>{drawerOpen ? <X/> : <Menu/>}</button><div className="mobile-brand"><span className="brand-mark">G</span>{t('brand')}</div><div className="topbar-right"><span className={`connection-pill ${online ? 'is-online' : 'is-offline'}`}><span className="status-dot"/>{online ? 'Online' : t('offline')}</span>{!currentUser && firebaseConfigured && <Link className="topbar-signin" to="/login"><LogIn size={15}/><span>Sign in</span></Link>}<button className="icon-button" aria-label="Talk with Amma" onClick={() => navigate('/chat')}><MessageCircle size={19}/></button><button className="icon-button" aria-label={t('settings')} onClick={() => navigate('/settings')}><Settings size={19}/></button></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label={t('openMenu')} onClick={() => setDrawerOpen(!drawerOpen)}>{drawerOpen ? <X/> : <Menu/>}</button><div className="mobile-brand"><span className="brand-mark">G</span>{t('brand')}</div><div className="topbar-right"><span className={`connection-pill ${online ? 'is-online' : 'is-offline'}`}><span className="status-dot"/>{online ? 'Online' : t('offline')}</span>{!currentUser && firebaseConfigured && <Link className="topbar-signin" to="/login"><LogIn size={15}/><span>Sign in</span></Link>}<button className="icon-button" aria-label="Talk with Amma" onClick={() => navigate('/chat')}><MessageCircle size={19}/></button></div></header>
       <div className="desktop-limit">
         <div className="phone-capability-banner"><Smartphone size={18}/><span>{t('desktopBanner')}</span></div>
         <Routes>
@@ -290,7 +352,7 @@ export function App() {
       </div>
     </main>
     <aside className="amma-aside"><div className="aside-head"><span className="avatar-large">A</span><div><b>Amma</b><small>{t('onTrack')}</small></div><span className="status-dot"/></div><p className="aside-note">{t('goodMorningLine')}</p><div className="aside-section"><div className="section-heading"><b>{t('dailyCare')}</b><span>Today</span></div><CareMiniList/></div><div className="aside-footer"><ShieldCheck size={16}/><span>Private by design. You choose what Amma can see.</span></div></aside>
-    <nav className="bottom-nav" aria-label={t('menu')}>{destinations.map(({to,key,icon:Icon},index)=><button key={to} className={activeIndex===index?'selected':''} aria-current={activeIndex===index?'page':undefined} onClick={()=>navigate(to)}><Icon size={20}/><span>{t(key)}</span></button>)}</nav>
+    <nav className="bottom-nav" aria-label={t('menu')}>{mobileDestinations.map(({to,key,icon:Icon,isVoice})=>{const active=location.pathname===to;return <button key={to} type="button" className={`${isVoice?'bottom-nav-voice':''} ${active?'selected':''}`.trim()} aria-label={isVoice?'Voice commands':undefined} aria-current={active?'page':undefined} onClick={()=>navigate(to)}>{isVoice?<div className="bottom-nav-voice-orb"><Icon size={20}/></div>:<Icon size={20}/>}<span>{mobileLabel(key)}</span></button>;})}</nav>
     {actionMessage&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget){setActionMessage('');setActionKind(null)}}}><section className="dialog arrival-dialog" role="dialog" aria-modal="true" aria-labelledby="arrival-title"><div className="dialog-head"><div><span className="eyebrow">ON-DEVICE CHECK</span><h2 id="arrival-title">{actionKind==='arrived'?'College arrival':actionKind==='exit'?'Left college during class':actionKind==='class_outside'?'Go and attend your class':actionKind==='uncertain'?'Location is uncertain':'Leaving home'}</h2></div><button className="icon-button" aria-label="Close" onClick={()=>{setActionMessage('');setActionKind(null)}}><X/></button></div><p>{actionMessage}</p>{actionKind==='exit'&&<div className="exit-options">{['Break','Permission','Emergency'].map(reason=><button key={reason} className="button secondary" onClick={()=>{void recordLocalEvent({type:'college_exit_reason',state:'confirmed',reason:reason.toLowerCase()});setServiceMessage(`Thanks for letting Amma know: ${reason.toLowerCase()}.`);setActionMessage('');setActionKind(null)}}>{reason}</button>)}</div>}<div className="dialog-actions">{(actionKind==='arrived'||actionKind==='leaving')&&<button className="button secondary" onClick={()=>{setActionMessage('');setActionKind(null);navigate('/map')}}>Open Places map</button>}{actionKind==='arrived'&&<button className="button secondary" onClick={()=>void confirmManual()}>Confirm manually</button>}{actionKind==='leaving'&&<button className="button secondary" onClick={()=>void confirmLeavingManual()}>Confirm leaving</button>}<button className="button primary" onClick={()=>{setActionMessage('');setActionKind(null)}}>{actionKind==='class_outside'?'Going to class':'Got it'}</button></div></section></div>}
     <div className="sr-only" aria-live="polite">{!online?t('offline'):''}</div>
     {serviceMessage&&<div className="toast" role="status">{serviceMessage}<button aria-label="Dismiss" onClick={()=>setServiceMessage('')}>×</button></div>}

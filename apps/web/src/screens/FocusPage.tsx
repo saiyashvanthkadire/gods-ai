@@ -6,6 +6,7 @@ import { recordLocalEvent } from '../services/offlineDb';
 import { requestWakeLock } from '../services/speech';
 import { AmmaCard, Badge, Button, Card, PageHeader, SectionTitle } from '../components/ui';
 import { AndroidUsageCard } from '../components/AndroidUsageCard';
+import { DailyScreenTimeCard } from '../components/DailyScreenTimeCard';
 
 export function FocusPage(){
   const active=useAmmaStore(s=>s.focusActive),setActive=useAmmaStore(s=>s.setFocusActive),passes=useAmmaStore(s=>s.emergencyPasses),usePass=useAmmaStore(s=>s.usePass),rules=useAmmaStore(s=>s.focusRules),focusLog=useAmmaStore(s=>s.focusLog),addMinutes=useAmmaStore(s=>s.addFocusMinutes);
@@ -17,6 +18,7 @@ export function FocusPage(){
   const pass=()=>{if(!usePass()){setToast('You have used today’s emergency passes. You can still pause or end focus anytime.');return}setToast('Emergency pass used. Take five minutes, no judgement.');setTimeout(()=>setToast(''),5000)};
   const weekly=focusLog.slice(-7).map(row=>({day:row.day,minutes:row.minutes}));
   return <div className="page"><PageHeader eyebrow="GENTLE HELP TO STAY PRESENT" title="Focus guard" description="Use focus sessions here, or opt in to Android screen-time reminders for selected apps." action={<Badge tone={active?'success':'neutral'}><span className="status-dot"/>{active?'Session active':'Ready when you are'}</Badge>}/>
+    <DailyScreenTimeCard/>
     <AndroidUsageCard/>
     <div className="focus-layout"><div className="focus-main"><section className="focus-screen"><div className="focus-screen-top"><span><Shield size={16}/>CLASS FOCUS</span><span>{active?'RUNNING':'SESSION PREVIEW'}</span></div><div className="focus-center"><span className={`focus-pulse ${active?'running':''}`}><Activity size={28}/></span><div className="focus-clock">{String(Math.floor(elapsed/60)).padStart(2,'0')}:{String(elapsed%60).padStart(2,'0')}</div><p>{away?'Class time, kanna. Come back when you’re ready.':'One thing at a time. You are doing enough.'}</p></div><div className="focus-bottom"><span><span className="status-dot"/> {active?'Tracking this tab only':'No tracking until you start'}</span><span>{passes} emergency passes left today</span></div></section>
       <div className="focus-controls"><label>Session length<select value={duration} onChange={e=>setDuration(+e.target.value)} disabled={active}><option value={25}>25 minutes</option><option value={45}>45 minutes</option><option value={50}>50 minutes</option><option value={90}>90 minutes</option></select></label>{active?<><Button variant="secondary" onClick={()=>setActive(false)}><Pause size={16}/>Pause</Button><Button variant="danger" onClick={()=>void finish()}><SkipForward size={16}/>End session</Button></>:<Button onClick={()=>void start()}><Play size={16}/>Start focus</Button>}<Button variant="secondary" disabled={passes===0} onClick={pass}><Clock3 size={16}/>Emergency 5 min ({passes})</Button></div>

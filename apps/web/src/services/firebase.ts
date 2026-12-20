@@ -11,4 +11,9 @@ let app:FirebaseApp|undefined,auth:Auth|undefined,firestore:Firestore|undefined,
 let appCheckInitialized=false;
 if(firebaseConfigured){app=getApps()[0]||initializeApp(cfg);auth=getAuth(app);firestore=getFirestore(app);functions=getFunctions(app,'asia-south1');const siteKey=import.meta.env.VITE_FIREBASE_APP_CHECK_SITE_KEY;if(siteKey&&typeof window!=='undefined'&&!appCheckInitialized){try{initializeAppCheck(app,{provider:new ReCaptchaV3Provider(siteKey),isTokenAutoRefreshEnabled:true});appCheckInitialized=true;}catch{appCheckInitialized=true;}}}
 export {auth,firestore,functions};
+export function getGoogleOAuthAuth():Auth|null{
+  if(!firebaseConfigured)return null;
+  const oauthApp=getApps().find((item)=>item.name==='amma-google-oauth')||initializeApp(cfg,'amma-google-oauth');
+  return getAuth(oauthApp);
+}
 export async function browserMessaging():Promise<Messaging|null>{if(!firebaseConfigured||!app||!(await isSupported()))return null;return getMessaging(app);}

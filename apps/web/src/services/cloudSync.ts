@@ -6,6 +6,7 @@ import {
   type CareItem,
   type ClassEntry,
   type DailyReminder,
+  type GmailCandidate,
   type TaskEntry,
 } from '../state/store';
 import { localDb, queueSync, type AttendanceSession } from './offlineDb';
@@ -141,6 +142,7 @@ async function hydrateAndListen(active: User) {
           focusRules: Array.isArray(data.focusRules) ? (data.focusRules as string[]) : s.focusRules,
           focusLog: Array.isArray(data.focusLog) ? (data.focusLog as { day: string; minutes: number }[]) : s.focusLog,
           moodLog: Array.isArray(data.moodLog) ? (data.moodLog as { day: string; mood: string }[]) : s.moodLog,
+          gmailItems: Array.isArray(data.gmailItems) ? (data.gmailItems as GmailCandidate[]) : s.gmailItems,
           emergencyPasses:
             typeof data.emergencyPasses === 'number' ? data.emergencyPasses : s.emergencyPasses,
           guardianEnabled:
@@ -189,6 +191,9 @@ async function hydrateAndListen(active: User) {
             moodLog: Array.isArray(remote.moodLog)
               ? (remote.moodLog as { day: string; mood: string }[])
               : s.moodLog,
+            gmailItems: Array.isArray(remote.gmailItems)
+              ? (remote.gmailItems as GmailCandidate[])
+              : s.gmailItems,
             attendanceSources:
               remote.attendanceSources && typeof remote.attendanceSources === 'object'
                 ? (remote.attendanceSources as Record<string, 'manual' | 'location' | 'mixed'>)
@@ -307,6 +312,7 @@ async function flush() {
         focusRules: state.focusRules,
         focusLog: state.focusLog,
         moodLog: state.moodLog,
+        gmailItems: state.gmailItems.slice(0, 40),
         emergencyPasses: state.emergencyPasses,
         guardianEnabled: state.guardianEnabled,
         attendanceSources: state.attendanceSources,
