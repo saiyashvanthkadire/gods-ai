@@ -1,4 +1,4 @@
-# GodsI AI (Amma AI)
+ # GodsI AI (Amma AI)
 
 **GodsI AI** is a warm, local-first daily companion for college students — built around **Amma**, a caring mother-style AI presence that helps students wake up on time, reach class, track attendance, manage study routines, cut down distractions, and keep up with college deadlines.
 
